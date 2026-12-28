@@ -130,7 +130,7 @@ function delegadosParaVistaSemana() {
     return usuario ? [usuario.n] : [];
   }
   // Solo delegados activos: un inactivo (ej. reemplazado) no sale aunque le queden filas de horario
-  return [...new Set(DATA.horariosDelegados.filter(h => !h.deleted && esDelegadoActivoPorNombre(h.delegado)).map(h => h.delegado))].sort();
+  return [...new Set(DATA.horariosDelegados.filter(h => horarioVigente(h) && esDelegadoActivoPorNombre(h.delegado)).map(h => h.delegado))].sort();
 }
 
 // Eventos de Calendario que aplican a ESTE delegado en ESTA fecha: los tipos con conjunto
@@ -805,7 +805,7 @@ function presetPorHoras(entrada, salida) {
 
 function renderFilasHorarios() {
   return DATA.horariosDelegados.map((h, idx) => {
-    if (h.deleted) return '';
+    if (!horarioVigente(h)) return '';
     const presetActual = presetPorHoras(h.hora_entrada, h.hora_salida);
     const esPersonalizado = !presetActual;
     const permiteSabado = horaSalidaPermiteSabado(h.hora_salida);

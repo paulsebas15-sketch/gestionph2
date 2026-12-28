@@ -85,10 +85,9 @@ function closeAllOverlays() {
 }
 
 // ─── SEMÁFORO ─────────────────────────────────────────────────
-// Retorna { icono, clase, texto } según fecha de vencimiento y prioridad
-function semaforo(vence, prioridad) {
+// Retorna { icono, clase, texto } según fecha de vencimiento (Date) y prioridad
+function semaforo(fechaVence, prioridad) {
   if (!plazosActivos(getMes())) return { icono: '⚪', texto: 'Sin plazo (mes de prueba)' };
-  const fechaVence = parseFechaCorta(vence);
   if (!fechaVence) return { icono: '⚪', texto: 'Sin fecha' };
   const hoy = new Date();
   hoy.setHours(0, 0, 0, 0);
@@ -99,9 +98,34 @@ function semaforo(vence, prioridad) {
   return { icono: '🟢', texto: 'A tiempo' };
 }
 
-function semaforoHtml(vence, prioridad) {
-  const s = semaforo(vence, prioridad);
+function semaforoHtml(fechaVence, prioridad) {
+  const s = semaforo(fechaVence, prioridad);
   return `<span class="sem" title="${s.texto}">${s.icono}</span>`;
+}
+
+// Versiones para tareas EVENTUALES: las de tipo sin plazo (esTipoSinPlazo en config.js) no muestran
+// prioridad ni vencimiento aunque tengan esos valores guardados de antes.
+function semaforoEve(t) {
+  return esTipoSinPlazo(t.tipo) ? { icono: '', texto: 'No vence' } : semaforo(fechaVenceTarea(t), t.pri);
+}
+
+function semaforoEveHtml(t) {
+  return esTipoSinPlazo(t.tipo) ? '' : semaforoHtml(fechaVenceTarea(t), t.pri);
+}
+
+function prioridadEveHtml(t) {
+  return esTipoSinPlazo(t.tipo) ? '<span style="font-size:9px;color:var(--txs)">–</span>' : badgePrioridadHtml(t.pri);
+}
+
+function venceEve(t) {
+  return esTipoSinPlazo(t.tipo) ? 'No vence' : textoVence(t);
+}
+
+// "DD/MM", con el año solo si no es el actual
+function textoVence(t) {
+  const f = fechaVenceTarea(t);
+  if (!f) return '–';
+  return f.getFullYear() === new Date().getFullYear() ? fechaCortaDesdeIso(fechaDateAIso(f)) : `${fechaCortaDesdeIso(fechaDateAIso(f))}/${f.getFullYear()}`;
 }
 
 // ─── BADGES DE PESTAÑA ────────────────────────────────────────
@@ -184,18 +208,22 @@ function sugerirFechaVencimiento(prioridad) {
   return fecha.toISOString().split('T')[0]; // yyyy-mm-dd para <input type="date">
 }
 
-// Convierte yyyy-mm-dd (input date) a "DD/MM" usado internamente
+// Convierte yyyy-mm-dd (input date) a "DD/MM/AAAA" — vencimiento de eventuales y tareas A&V
+function isoAFechaConAnio(iso) {
+  if (!iso) return null;
+  return `${isoAFechaCorta(iso)}/${iso.split('-')[0]}`;
+}
+
+// Convierte yyyy-mm-dd (input date) a "DD/MM" — fechas límite de recurrentes (van dentro de un mes)
 function isoAFechaCorta(iso) {
   if (!iso) return null;
   const [, m, d] = iso.split('-');
   return `${d}/${m}`;
 }
 
-// Convierte "DD/MM" a "YYYY-MM-DD" (para prellenar <input type="date">)
-function fechaCortaAIso(ddmm, anio = new Date().getFullYear()) {
-  if (!ddmm) return '';
-  const [d, m] = ddmm.split('/');
-  return `${anio}-${m}-${d}`;
+// Date a "YYYY-MM-DD", o '' si no hay fecha (para prellenar <input type="date">)
+function valorInputFecha(fecha) {
+  return fecha ? fechaDateAIso(fecha) : '';
 }
 
 // ─── LIMPIAR FORMULARIO (un único helper, evita el bug de la v1.0) ────

@@ -158,7 +158,13 @@ function saldoVacaciones(nombreDelegado) {
 // Horarios (turnos semanales) de un delegado, sin contar "Oficina A&V" — usado para ubicarlo
 // en un conjunto puntual un día/hora dado
 function horariosDeDelegado(nombreDelegado) {
-  return DATA.horariosDelegados.filter(h => !h.deleted && h.delegado === nombreDelegado);
+  return DATA.horariosDelegados.filter(h => horarioVigente(h) && h.delegado === nombreDelegado);
+}
+
+// Los horarios de un conjunto eliminado se ocultan solos (y vuelven si el conjunto se recupera)
+function horarioVigente(h) {
+  const eliminado = [...(DATA.conjuntos.def || []), ...(DATA.conjuntos.pro || [])].some(c => c.n === h.conjunto && c.deleted);
+  return !h.deleted && !eliminado;
 }
 
 // Un festivo colombiano cargado en Admin para ESE año — busca por fecha exacta "YYYY-MM-DD"
@@ -240,7 +246,7 @@ function inicializarSlotsNuevaTareaRec(tareaIdx) {
   const tarea = DATA.tareasRec[tareaIdx];
   const veces = (tarea && tarea.veces) || 1;
   todosLosConjuntos().forEach(c => {
-    MESES.forEach(mes => {
+    listaMeses().forEach(mes => {
       for (let s = 0; s < veces; s++) ensureEstadoSlot(c.n, mes, tareaIdx, s);
     });
     ensureRecComs(c.n, tareaIdx);

@@ -28,7 +28,7 @@ function renderInformes() {
           </select>
         </div>
         <div class="form-group" id="informe-mes-wrap"><label class="form-label">Mes</label>
-          <select class="form-input" id="informe-mes">${MESES.map(m => `<option ${m === getMes() ? 'selected' : ''}>${m}</option>`).join('')}</select>
+          <select class="form-input" id="informe-mes">${opcionesMeses(getMes())}</select>
         </div>
       </div>
       <div class="form-group"><label class="form-label">Contenido del informe</label>
@@ -63,7 +63,7 @@ function estadoCambioEnPeriodo(t, periodo, mes) {
 // header) — igual que el semáforo de vencimientos. "Semana" = últimos 7 días rodantes desde hoy.
 function fechaEnPeriodoInforme(date, periodo, mes) {
   if (!date) return false;
-  if (periodo === 'mes') return MESES[date.getMonth()] === mes;
+  if (periodo === 'mes') return claveMesDeFecha(date) === mes;
   const hoy = new Date();
   if (periodo === 'hoy') {
     return date.getFullYear() === hoy.getFullYear() && date.getMonth() === hoy.getMonth() && date.getDate() === hoy.getDate();
@@ -80,10 +80,10 @@ function fechaEnPeriodoInforme(date, periodo, mes) {
 function mesesACubrirInforme(periodo, mesSeleccionado) {
   if (periodo === 'mes') return [mesSeleccionado];
   const hoy = new Date();
-  const mesActual = MESES[hoy.getMonth()];
+  const mesActual = claveMesDeFecha(hoy);
   if (periodo === 'hoy') return [mesActual];
   const hace6dias = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - 6);
-  const mesAnterior = MESES[hace6dias.getMonth()];
+  const mesAnterior = claveMesDeFecha(hace6dias);
   return mesAnterior === mesActual ? [mesActual] : [mesAnterior, mesActual];
 }
 
@@ -167,7 +167,7 @@ function agregarSeccionEventualesPDF(doc, y, conjuntos, periodo, mes) {
   doc.autoTable({
     startY: y,
     head: [['ID', 'Nombre', 'Creada', 'Vence', 'Tipo', 'Estado']],
-    body: tareas.map(t => [t.id, t.n, t.reg, t.vence, t.tipo, t.est]),
+    body: tareas.map(t => [t.id, t.n, t.reg, venceEve(t), t.tipo, t.est]),
     styles: { fontSize: 8 },
     headStyles: { fillColor: [45, 90, 61] },
     margin: { left: 14, right: 14 }

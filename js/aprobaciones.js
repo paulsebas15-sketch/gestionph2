@@ -21,9 +21,9 @@ function renderCardAprobacion(t) {
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
         <div><div style="font-size:12px;font-weight:700;color:var(--v)">${t.n}</div><div style="font-size:10px;color:var(--txs)">${t.id} · ${t.conj} · ${t.enc}</div></div>
-        ${badgePrioridadHtml(t.pri)}
+        ${prioridadEveHtml(t)}
       </div>
-      <div style="display:flex;gap:6px;margin-bottom:8px">${badgeEstadoHtml(t.est)}<span style="font-size:10px;color:var(--txs)">${t.tipo}</span><span class="sem" style="margin-left:auto">${semaforoHtml(t.vence, t.pri)}</span></div>
+      <div style="display:flex;gap:6px;margin-bottom:8px">${badgeEstadoHtml(t.est)}<span style="font-size:10px;color:var(--txs)">${t.tipo}</span><span class="sem" style="margin-left:auto">${semaforoEveHtml(t)}</span></div>
       <div style="font-size:10px;background:var(--b);padding:8px;border-radius:6px;margin-bottom:8px">${t.obs}</div>
       <div style="display:flex;gap:6px">
         <button class="btn btn-v btn-sm" onclick="aprobarTarea('${t.id}')">✓ Aprobar</button>

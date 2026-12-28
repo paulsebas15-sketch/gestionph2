@@ -135,11 +135,12 @@ function calcularItemEval(item, conjuntoNombre, mes) {
 // este mes). Dentro del pool, cada tarea suma puntos según qué le pasó durante el mes:
 // 1.0 si cerró su ciclo (Finalizado/Aprobado/Suspendido), 0.5 si avanzó sin cerrar o se pausó,
 // 0 si no tuvo ningún cambio de estado este mes.
+// Proyectos, asamblea/presupuesto y sugerencias no entran al pool: son de largo plazo (esTipoSinPlazo).
 function calcularGestionEventuales(conjuntoNombre, mes) {
   const ESTADOS_YA_CERRADOS = ['Finalizado', 'Aprobado', 'Pausado', 'Suspendido'];
-  const cambioEsteMes = t => t.estUpdAt && MESES[new Date(t.estUpdAt).getMonth()] === mes;
+  const cambioEsteMes = t => t.estUpdAt && claveMesDeFecha(new Date(t.estUpdAt)) === mes;
 
-  const tareasConj = DATA.tareasEve.filter(t => t.conj === conjuntoNombre);
+  const tareasConj = DATA.tareasEve.filter(t => t.conj === conjuntoNombre && !esTipoSinPlazo(t.tipo));
   // Ya estaba cerrada/parada ANTES de este mes = está en un estado "cerrado" y ese cierre NO
   // ocurrió este mes → se excluye del pool porque no es gestión del mes evaluado
   const pool = tareasConj.filter(t => !(ESTADOS_YA_CERRADOS.includes(t.est) && !cambioEsteMes(t)));
@@ -225,7 +226,7 @@ function renderDetalleEval(conjuntoNombre, mes) {
   const filasItems = res.items.map(item => renderFilaItemEval(item, conjuntoNombre, mes)).join('');
   const filaGestionEve = `
     <tr>
-      <td><strong>⭐ Gestión tareas eventuales</strong><div style="font-size:8px;color:var(--txs)">Auto: ${res.gestionEve.puntos}/${res.gestionEve.poolSize} pool del mes (${res.gestionEve.pct}%) · ≥85%→3pts · 68-84%→2pts · 50-67%→1pt</div></td>
+      <td><strong>⭐ Gestión tareas eventuales</strong><div style="font-size:8px;color:var(--txs)">Auto: ${res.gestionEve.puntos}/${res.gestionEve.poolSize} pool del mes (${res.gestionEve.pct}%) · ≥85%→3pts · 68-84%→2pts · 50-67%→1pt · No cuenta proyectos, asamblea ni sugerencias</div></td>
       <td style="text-align:center">${res.gestionEve.peso}/${plantillaEvalPara(conjuntoNombre).reduce((s, i) => s + i.peso, 0) + PESO_GESTION_EVENTUALES + PESO_ASISTENCIA}</td>
       <td style="text-align:center"><span style="font-size:9px;color:var(--az)">auto</span></td>
       <td style="text-align:center;font-weight:700">${res.gestionEve.ganado}/${res.gestionEve.peso}</td>

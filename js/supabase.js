@@ -468,25 +468,27 @@ function filaConjunto(c, tipo) {
   return { tipo, delegado: c.del, color: c.c, codigo: c.codigo || null, eval: c.eval || {}, cartera: c.cartera || {}, deleted: !!c.deleted };
 }
 
+// Retorna true si quedó guardado: la asignación del delegado debe esperar a eso.
 async function guardarConjuntoEnSupabase(nombreAnterior, nombreNuevo, c, tipo) {
-  if (!esStaff()) return;
+  if (!esStaff()) return false;
   const datos = filaConjunto(c, tipo);
   if (!nombreAnterior) {
     const { error } = await SB.from('conjuntos').insert({ nombre: nombreNuevo, ...datos });
     if (error) {
       console.error('Error insertando conjunto nuevo en Supabase:', error.message);
-      actualizarIndicadorSync('offline');
-      return;
+      actualizarIndicadorSync('offline', error.message);
+      return false;
     }
   } else {
     const { error } = await SB.from('conjuntos').update({ nombre: nombreNuevo, ...datos }).eq('nombre', nombreAnterior);
     if (error) {
       console.error('Error actualizando conjunto en Supabase:', error.message);
-      actualizarIndicadorSync('offline');
-      return;
+      actualizarIndicadorSync('offline', error.message);
+      return false;
     }
   }
   actualizarIndicadorSync('synced');
+  return true;
 }
 
 async function eliminarConjuntoEnSupabase(nombre) {

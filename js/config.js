@@ -98,6 +98,14 @@ const TIPOS_EVENTUAL = [
   'Pago', 'Proyecto/Asamblea', 'Reporte/PQR', 'Sugerencia', 'Trabajo'
 ];
 
+// Tipos de tarea eventual de largo plazo: proyectos, asamblea/presupuesto y sugerencias. No tienen
+// prioridad ni vencimiento, y no cuentan para la calificación (evaluación, ranking, rendimiento).
+// Se compara por el inicio del texto para cubrir las variantes viejas migradas de v1.0
+// ("Proyecto Asamblea", "Proyectos asamblea", "Proyecto").
+function esTipoSinPlazo(tipo) {
+  return /^(proyecto|asamblea|sugerencia)/i.test((tipo || '').trim());
+}
+
 // Tipos de tarea interna del equipo A&V (distintos a los de conjuntos — A&V no tiene delegado
 // ni conjunto, es trabajo interno de la administradora)
 const TIPOS_AV = ['Administrativo', 'Comercial', 'Legal', 'Contable', 'Tecnología', 'Recursos Humanos', 'Otro'];
@@ -123,21 +131,62 @@ const MESES_IMPARES = ['Enero', 'Marzo', 'Mayo', 'Julio', 'Septiembre', 'Noviemb
 
 // Fecha desde la cual los plazos de vencimiento aplican (regla 6.3)
 const PLAZOS_ACTIVOS_DESDE = { mes: 'Julio', anio: 2026 };
-const MES_PRUEBA = 'Junio'; // sin penalización por fechas
 
 // ─── HELPERS DE FECHA ────────────────────────────────────────
 
 // Único helper para la regla bimestral (evita duplicar lógica en 4 lugares — ver PRD sección 6.6/9)
 function esMesImpar(mes) {
-  return MESES_IMPARES.includes(mes);
+  return MESES_IMPARES.includes(nombreMes(mes));
 }
 
 // Retorna true si el mes/año dado ya tiene plazos de vencimiento activos
 function plazosActivos(mes) {
-  if (mes === MES_PRUEBA) return false;
-  const idxActual = MESES.indexOf(mes);
-  const idxInicio = MESES.indexOf(PLAZOS_ACTIVOS_DESDE.mes);
-  return idxActual >= idxInicio;
+  const inicio = new Date(PLAZOS_ACTIVOS_DESDE.anio, MESES.indexOf(PLAZOS_ACTIVOS_DESDE.mes), 1);
+  return new Date(anioDeMes(mes), idxMes(mes), 1) >= inicio;
+}
+
+// ─── CLAVE DE MES (mes + año) ────────────────────────────────
+// En toda la app (selector, ESTADO, evaluaciones, fechas límite, carpetas de fotos y columna "mes"
+// de Supabase) un mes se identifica con esta clave: "Diciembre" para 2026 —el primer año de la app,
+// que se guardó sin año— y "Enero 2027" de ahí en adelante. Cada año nuevo empieza limpio solo.
+const ANIO_BASE_MESES = 2026;
+const PRIMER_MES_APP = 5; // Junio 2026: el primer mes con datos
+
+function claveMes(idx, anio) {
+  return anio === ANIO_BASE_MESES ? MESES[idx] : `${MESES[idx]} ${anio}`;
+}
+
+function claveMesDeFecha(date) {
+  return claveMes(date.getMonth(), date.getFullYear());
+}
+
+function nombreMes(mes) {
+  return (mes || '').split(' ')[0];
+}
+
+function idxMes(mes) {
+  return MESES.indexOf(nombreMes(mes));
+}
+
+function anioDeMes(mes) {
+  return Number((mes || '').split(' ')[1]) || ANIO_BASE_MESES;
+}
+
+// Claves de mes disponibles, en orden: de junio 2026 a diciembre del año actual, o 3 meses
+// adelante de hoy si eso llega más lejos (para preparar enero desde fin de año).
+function listaMeses(hoy = new Date()) {
+  const fin = Math.max(hoy.getFullYear() * 12 + 11, hoy.getFullYear() * 12 + hoy.getMonth() + 3);
+  const lista = [];
+  for (let i = ANIO_BASE_MESES * 12 + PRIMER_MES_APP; i <= fin; i++) lista.push(claveMes(i % 12, Math.floor(i / 12)));
+  return lista;
+}
+
+// <option>s de meses para un select, agrupados por año (el más reciente primero)
+function opcionesMeses(seleccionado) {
+  const lista = listaMeses();
+  const anios = [...new Set(lista.map(anioDeMes))].reverse();
+  return anios.map(a => `<optgroup label="${a}">${lista.filter(m => anioDeMes(m) === a)
+    .map(m => `<option value="${m}" ${m === seleccionado ? 'selected' : ''}>${nombreMes(m)} ${a}</option>`).join('')}</optgroup>`).join('');
 }
 
 // Timestamp en formato "DD/MM/YYYY HH:MM" zona América/Bogotá
@@ -163,11 +212,31 @@ function fechaCortaCol(date = new Date()) {
   return `${get('day')}/${get('month')}`;
 }
 
-// Convierte "DD/MM" (año actual asumido) a objeto Date para comparaciones
-function parseFechaCorta(ddmm, anio = new Date().getFullYear()) {
-  if (!ddmm || ddmm === '–') return null;
-  const [d, m] = ddmm.split('/').map(Number);
-  return new Date(anio, m - 1, d);
+// Convierte "DD/MM/AAAA" o "DD/MM" a Date. Si no trae año, toma la primera vez que esa fecha cae
+// a partir de "desde" (antes se asumía el año actual y en el cambio de año todo quedaba corrido).
+function parseFechaCorta(texto, desde) {
+  if (!texto || texto === '–') return null;
+  const [d, m, y] = texto.split('/').map(Number);
+  if (!d || !m) return null;
+  if (y) return new Date(y, m - 1, d);
+  const fecha = new Date(desde.getFullYear(), m - 1, d);
+  return fecha < desde ? new Date(desde.getFullYear() + 1, m - 1, d) : fecha;
+}
+
+// Vencimiento real de una tarea eventual o A&V. Las creadas antes del 28 dic 2026 guardaron solo
+// "DD/MM": el año se deduce de cuándo se creó (con 90 días de margen, porque las migradas de v1.0
+// traen vencimientos anteriores a su fecha de creación).
+function fechaVenceTarea(t) {
+  const desde = t.creadoEn ? new Date(t.creadoEn) : new Date(2026, 6, 1); // sin fecha = anterior a julio 2026
+  desde.setHours(0, 0, 0, 0);
+  desde.setDate(desde.getDate() - 90);
+  return parseFechaCorta(t.vence, desde);
+}
+
+// Fecha límite de una recurrente ("DD/MM" dentro de un mes del selector): el año más cercano a ese
+// mes — la fecha puede caer en el mes vecino (ej. informe del 29/12 para la reunión de enero).
+function fechaLimiteRecADate(ddmm, mes) {
+  return parseFechaCorta(ddmm, new Date(anioDeMes(mes), idxMes(mes) - 5, 1));
 }
 
 // Convierte "YYYY-MM-DD" a Date local a medianoche (evita el corrimiento de un día que da
@@ -186,11 +255,11 @@ function fechaCortaDesdeIso(iso) {
   return `${d}/${m}`;
 }
 
-// Nombre del mes (según MESES) a partir de una fecha ISO "YYYY-MM-DD" — usado por Calendario
+// Clave del mes (ver claveMes) a partir de una fecha ISO "YYYY-MM-DD" — usado por Calendario
 function mesDeFechaIso(iso) {
   if (!iso) return null;
-  const mesIdx = parseInt(iso.split('-')[1], 10) - 1;
-  return MESES[mesIdx] || null;
+  const fecha = fechaIsoADate(iso);
+  return fecha ? claveMesDeFecha(fecha) : null;
 }
 
 // Convierte un timestamp "DD/MM/YYYY HH:MM" (formato de tsCol) de vuelta a Date — usado para

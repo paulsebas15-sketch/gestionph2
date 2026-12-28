@@ -69,7 +69,7 @@ function renderAdmin() {
       <div style="font-size:9px;color:var(--txs);margin-bottom:8px">Descarga un histórico en PDF (con las fotos incluidas, separado por conjunto) de los meses anteriores al elegido, y libera espacio borrándolas de Storage. Las casillas marcadas ✓ NO se ven afectadas — solo se elimina la imagen.</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <label style="font-size:10px">Borrar fotos anteriores a:</label>
-        <select class="form-input" id="corte-mes-fotos" style="width:auto;padding:4px 8px">${MESES.map(m => `<option ${m === getMes() ? 'selected' : ''}>${m}</option>`).join('')}</select>
+        <select class="form-input" id="corte-mes-fotos" style="width:auto;padding:4px 8px">${opcionesMeses(getMes())}</select>
         <button class="btn btn-sm" style="background:#2d6a4f;color:white" onclick="purgarFotosRecurrentes()">📥 Descargar histórico y borrar fotos</button>
       </div>
     </div>
@@ -250,10 +250,12 @@ function guardarConjunto() {
       DATA.conjuntos[tipo].push(c);
     }
     asignarDelegadoAConjunto(nuevoNombre, delegado);
-    sincronizarAsignacionConjunto(nuevoNombre, delegadoAnterior, delegado); // guardado individual: solo las 2 filas que cambiaron en delegado_conjuntos
     reasignarHorariosDeConjunto([nombreActual, nuevoNombre], delegado);
     guardarLocal();
-    guardarConjuntoEnSupabase(nombreActual, nuevoNombre, c, tipo === 'def' ? 'Definitivos' : 'Provisional (A&V)'); // guardado individual: solo esta fila del conjunto
+    // Primero el conjunto y DESPUÉS la asignación: delegado_conjuntos exige que el conjunto ya exista
+    // con ese nombre. Enviados a la vez, la asignación podía llegar antes y ser rechazada (Eje real).
+    guardarConjuntoEnSupabase(nombreActual, nuevoNombre, c, tipo === 'def' ? 'Definitivos' : 'Provisional (A&V)') // solo esta fila del conjunto
+      .then(ok => { if (ok) sincronizarAsignacionConjunto(nuevoNombre, delegadoAnterior, delegado); }); // solo las 2 filas que cambiaron
     toast('✓ Conjunto actualizado');
   } else {
     // Nuevo conjunto
@@ -264,15 +266,15 @@ function guardarConjunto() {
     // Recurrentes) — NO se pre-insertan en Supabase, cada casilla se crea sola al primer toque real.
     DATA.tareasRec.forEach((t, idx) => {
       const veces = t.veces || 1;
-      MESES.forEach(mes => {
+      listaMeses().forEach(mes => {
         for (let s = 0; s < veces; s++) ensureEstadoSlot(nuevoNombre, mes, idx, s);
       });
       ensureRecComs(nuevoNombre, idx);
     });
     asignarDelegadoAConjunto(nuevoNombre, delegado);
-    sincronizarAsignacionConjunto(nuevoNombre, null, delegado); // guardado individual: solo la fila nueva de delegado_conjuntos
     guardarLocal();
-    guardarConjuntoEnSupabase(null, nuevoNombre, nuevoConjunto, tipo === 'def' ? 'Definitivos' : 'Provisional (A&V)'); // guardado individual: solo esta fila del conjunto
+    guardarConjuntoEnSupabase(null, nuevoNombre, nuevoConjunto, tipo === 'def' ? 'Definitivos' : 'Provisional (A&V)') // solo esta fila del conjunto
+      .then(ok => { if (ok) sincronizarAsignacionConjunto(nuevoNombre, null, delegado); }); // cuando el conjunto ya existe
     toast('✓ Conjunto creado');
   }
   closeOv('modal-conjunto');
@@ -745,9 +747,9 @@ function urlADataURL(url) {
 async function purgarFotosRecurrentes() {
   if (typeof window.jspdf === 'undefined') { toast('Librería jsPDF no cargada'); return; }
   const corte = document.getElementById('corte-mes-fotos').value;
-  const corteIdx = MESES.indexOf(corte);
+  const corteIdx = listaMeses().indexOf(corte);
   if (corteIdx <= 0) { toast('No hay meses anteriores a ese para purgar'); return; }
-  const mesesAPurgar = MESES.slice(0, corteIdx);
+  const mesesAPurgar = listaMeses().slice(0, corteIdx);
 
   const conjuntos = todosLosConjuntos();
   toast('Buscando fotos en Supabase Storage…');
@@ -1051,7 +1053,7 @@ function renderFilasFechaGlobal() {
         <td style="font-size:10px">${nombre}</td>
         <td>
           <input type="date" class="form-input" style="padding:4px 6px;font-size:10px"
-            value="${fechaCortaAIso(fecha)}" onchange="guardarFechaGlobal('${nombre}', this.value)">
+            value="${valorInputFecha(fechaLimiteRecADate(fecha, mes))}" onchange="guardarFechaGlobal('${nombre}', this.value)">
         </td>
       </tr>`;
   }).join('');

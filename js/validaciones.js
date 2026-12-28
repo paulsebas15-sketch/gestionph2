@@ -22,7 +22,7 @@ function renderCardValidacion(t) {
     <div class="card">
       <div style="display:flex;justify-content:space-between;margin-bottom:6px">
         <div style="font-size:12px;font-weight:700;color:var(--v)">${t.n}</div>
-        ${badgePrioridadHtml(t.pri)}
+        ${prioridadEveHtml(t)}
       </div>
       <div style="font-size:10px;color:var(--txs);margin-bottom:6px">${t.id} · ${t.conj} · ${t.enc} · ${t.tipo}</div>
       <div style="font-size:10px;background:var(--b);padding:8px;border-radius:6px;margin-bottom:8px">${t.obs}</div>

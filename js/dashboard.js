@@ -9,8 +9,8 @@ function renderDashboard() {
   const conjuntos = todosLosConjuntos().filter(c => esStaff() || puedeVerConjunto(c.n));
 
   const eventualesVisibles = DATA.tareasEve.filter(t => esStaff() || puedeVerConjunto(t.conj));
-  const vencidas = eventualesVisibles.filter(t => semaforo(t.vence, t.pri).icono === '🔴' && !ESTADOS_FINALES.includes(t.est));
-  const vencenPronto = eventualesVisibles.filter(t => semaforo(t.vence, t.pri).icono === '🟠' && !ESTADOS_FINALES.includes(t.est));
+  const vencidas = eventualesVisibles.filter(t => semaforoEve(t).icono === '🔴' && !ESTADOS_FINALES.includes(t.est));
+  const vencenPronto = eventualesVisibles.filter(t => semaforoEve(t).icono === '🟠' && !ESTADOS_FINALES.includes(t.est));
 
   const cumplimientos = conjuntos.map(c => ({ conjunto: c.n, pct: calcularAvanceRecurrente(c.n, mes).pct }));
   const promedioCumplimiento = cumplimientos.length
@@ -91,7 +91,7 @@ function renderPendientesDelegado(mes) {
     tareasRecPara(conjNombre, mes).forEach(t => {
       const fecha = obtenerFechaTareaRec(conjNombre, mes, t);
       if (!fecha) return;
-      const sem = semaforo(fecha, 'Media');
+      const sem = semaforo(fechaLimiteRecADate(fecha, mes), 'Media');
       if (sem.icono !== '🟠' && sem.icono !== '🔴') return;
       const veces = t.veces || 1;
       const todasHechas = Array.from({ length: veces }, (_, s) => ensureEstadoSlot(conjNombre, mes, t._idx, s)).every(sl => sl.done);
@@ -102,7 +102,7 @@ function renderPendientesDelegado(mes) {
 
   const eveDelegado = DATA.tareasEve.filter(t => conjs.includes(t.conj) && !ESTADOS_FINALES.includes(t.est));
   const evePendientes = eveDelegado
-    .map(t => ({ ...t, sem: semaforo(t.vence, t.pri) }))
+    .map(t => ({ ...t, sem: semaforoEve(t) }))
     .filter(t => t.sem.icono === '🟠' || t.sem.icono === '🔴');
 
   const eventosProximos = eventosProximosParaAviso(usuario, conjs);
@@ -112,7 +112,7 @@ function renderPendientesDelegado(mes) {
   }
 
   const LIMITE_PENDIENTES = 6;
-  const eveOrdenadas = [...evePendientes].sort((a, b) => (parseFechaCorta(a.vence) || 0) - (parseFechaCorta(b.vence) || 0));
+  const eveOrdenadas = [...evePendientes].sort((a, b) => (fechaVenceTarea(a) || 0) - (fechaVenceTarea(b) || 0));
   const eveVisibles = eveOrdenadas.slice(0, LIMITE_PENDIENTES);
   const eveResto = eveOrdenadas.length - eveVisibles.length;
 
@@ -132,7 +132,7 @@ function renderPendientesDelegado(mes) {
         ${eveVisibles.map(t => `
           <div style="font-size:11px;padding:4px 0;display:flex;justify-content:space-between;cursor:pointer" onclick="cambiarPestana('eventuales');setTimeout(()=>abrirDetalleEventual('${t.id}'),50)">
             <span>${t.sem.icono} ${t.n} <span style="color:var(--txs);font-size:9px">(${t.conj})</span></span>
-            <span style="color:var(--txs);font-size:10px">Vence ${t.vence}</span>
+            <span style="color:var(--txs);font-size:10px">Vence ${venceEve(t)}</span>
           </div>`).join('')}
         ${eveResto > 0 ? `<div style="text-align:center;padding:6px 0 2px;font-size:10px;color:var(--txs);cursor:pointer" onclick="cambiarPestana('eventuales')">+ ${eveResto} más… ver todas en Eventuales</div>` : ''}
       ` : ''}
@@ -168,12 +168,12 @@ function eventosProximosParaAviso(usuario, conjs) {
 
 function renderListaVencidas(vencidas, limite = 5) {
   if (!vencidas.length) return '<div style="font-size:11px;color:var(--txs);text-align:center;padding:12px">Sin tareas vencidas 🎉</div>';
-  const ordenadas = [...vencidas].sort((a, b) => (parseFechaCorta(a.vence) || 0) - (parseFechaCorta(b.vence) || 0));
+  const ordenadas = [...vencidas].sort((a, b) => (fechaVenceTarea(a) || 0) - (fechaVenceTarea(b) || 0));
   const visibles = ordenadas.slice(0, limite);
   const resto = ordenadas.length - visibles.length;
   let html = visibles.map(t => `
     <div class="venc-row">
-      <span class="venc-date">${t.vence}</span>
+      <span class="venc-date">${venceEve(t)}</span>
       <span class="venc-name">${t.n}</span>
       <span class="venc-conj">${t.conj}</span>
     </div>`).join('');

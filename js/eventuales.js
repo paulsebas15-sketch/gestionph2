@@ -36,7 +36,7 @@ function eventualesFiltradas() {
   if (f.estados && f.estados.length) lista = lista.filter(t => f.estados.includes(t.est));
   if (f.vigencias && f.vigencias.length) {
     lista = lista.filter(t => {
-      const vig = ICONO_A_VIGENCIA[semaforo(t.vence, t.pri).icono];
+      const vig = ICONO_A_VIGENCIA[semaforoEve(t).icono];
       return f.vigencias.includes(vig);
     });
   }
@@ -160,12 +160,20 @@ function renderFilaEventual(t) {
       <td style="font-size:9px;color:var(--txs)">${t.tipo}</td>
       <td style="font-size:10px">${t.conj}</td>
       <td style="font-size:10px">${t.enc}</td>
-      <td>${badgePrioridadHtml(t.pri)}</td>
+      <td>${prioridadEveHtml(t)}</td>
       <td>${badgeEstadoHtml(t.est)}</td>
-      <td style="font-size:10px">${t.vence}</td>
-      <td>${semaforoHtml(t.vence, t.pri)}</td>
+      <td style="font-size:10px">${venceEve(t)}</td>
+      <td>${semaforoEveHtml(t)}</td>
     </tr>
   `;
+}
+
+// Oculta prioridad y vencimiento en el formulario (prefijo 'nueva-eve' o 'editar-eve') cuando el
+// tipo elegido no tiene plazo
+function actualizarCamposPlazo(prefijo) {
+  const sinPlazo = esTipoSinPlazo(document.getElementById(`${prefijo}-tipo`).value);
+  document.getElementById(`${prefijo}-prioridad-wrap`).classList.toggle('oculto', sinPlazo);
+  document.getElementById(`${prefijo}-fecha-wrap`).classList.toggle('oculto', sinPlazo);
 }
 
 // ─── CREACIÓN (multi-conjunto) ────────────────────────────────
@@ -195,6 +203,7 @@ function abrirNuevaEventual() {
   document.getElementById('nueva-eve-prioridad').onchange = (e) => {
     document.getElementById('nueva-eve-fecha').value = sugerirFechaVencimiento(e.target.value);
   };
+  actualizarCamposPlazo('nueva-eve');
   actualizarEncargadosPorConjunto();
   openOv('modal-nueva-eve');
 }
@@ -243,7 +252,8 @@ async function crearTareaEventual() {
   if (!nombre) { toast('El nombre de la tarea es obligatorio'); return; }
   if (!desc) { toast('La descripción es obligatoria'); return; }
 
-  const vence = isoAFechaCorta(fechaIso);
+  const sinPlazo = esTipoSinPlazo(tipo);
+  const vence = sinPlazo ? null : isoAFechaConAnio(fechaIso);
   const reg = fechaCortaCol();
   const usuario = usuarioActual();
 
@@ -269,7 +279,7 @@ async function crearTareaEventual() {
       id, n: nombre, obs: desc, tipo, conj,
       enc: encargado, ra: (usuario ? usuario.n : '').toLowerCase(),
       apr: usuario ? usuario.n : '',
-      pri: prioridad, est: 'Nuevo', estUpdAt: Date.now(), creadoEn: Date.now(),
+      pri: sinPlazo ? null : prioridad, est: 'Nuevo', estUpdAt: Date.now(), creadoEn: Date.now(),
       reg, vence, coms: []
     });
     idsCreados.push(id);
@@ -310,12 +320,12 @@ function abrirDetalleEventual(id) {
   modal.dataset.id = id;
   document.getElementById('detalle-eve-nombre').textContent = t.n;
   document.getElementById('detalle-eve-meta').textContent = `${t.id} · ${t.conj} · ${t.enc}`;
-  document.getElementById('detalle-eve-prioridad').outerHTML = badgePrioridadHtml(t.pri).replace('<span', '<span id="detalle-eve-prioridad"');
+  document.getElementById('detalle-eve-prioridad').outerHTML = prioridadEveHtml(t).replace('<span', '<span id="detalle-eve-prioridad"');
   document.getElementById('detalle-eve-estado').outerHTML = badgeEstadoHtml(t.est).replace('<span', '<span id="detalle-eve-estado"');
   document.getElementById('detalle-eve-tipo').textContent = t.tipo;
-  document.getElementById('detalle-eve-sem').innerHTML = semaforoHtml(t.vence, t.pri) + ` Vence ${t.vence}`;
+  document.getElementById('detalle-eve-sem').innerHTML = esTipoSinPlazo(t.tipo) ? 'No vence' : semaforoEveHtml(t) + ` Vence ${venceEve(t)}`;
   document.getElementById('detalle-eve-obs').textContent = t.obs;
-  document.getElementById('detalle-eve-fechas').textContent = `Creada: ${t.reg} · Vence: ${t.vence} · Aprobador: ${t.apr || '–'}`;
+  document.getElementById('detalle-eve-fechas').textContent = `Creada: ${t.reg} · Vence: ${venceEve(t)} · Aprobador: ${t.apr || '–'}`;
   document.getElementById('detalle-eve-coms').innerHTML = (t.coms || []).length
     ? t.coms.map(c => `<div style="font-size:10px;padding:5px 0;border-bottom:.5px solid var(--brd)">${c}</div>`).join('')
     : '<div style="font-size:10px;color:var(--txs)">Sin comentarios</div>';
@@ -340,11 +350,16 @@ function abrirEditarEventual() {
   document.getElementById('editar-eve-desc').value = t.obs;
   document.getElementById('editar-eve-avanzado').classList.toggle('oculto', !esStaff());
   if (esStaff()) {
-    document.getElementById('editar-eve-tipo').innerHTML = TIPOS_EVENTUAL.map(tp => `<option ${tp === t.tipo ? 'selected' : ''}>${tp}</option>`).join('');
-    document.getElementById('editar-eve-prioridad').innerHTML = PRIORIDADES.map(p => `<option ${p === t.pri ? 'selected' : ''}>${p}</option>`).join('');
+    // Si la tarea trae un tipo viejo que no está en la lista (ej. "Proyecto Asamblea"), se agrega
+    // como opción: antes el select caía en "Mantenimiento" y al guardar le cambiaba el tipo.
+    const tipos = !t.tipo || TIPOS_EVENTUAL.includes(t.tipo) ? TIPOS_EVENTUAL : [t.tipo, ...TIPOS_EVENTUAL];
+    document.getElementById('editar-eve-tipo').innerHTML = tipos.map(tp => `<option ${tp === t.tipo ? 'selected' : ''}>${tp}</option>`).join('');
+    document.getElementById('editar-eve-prioridad').innerHTML = PRIORIDADES.map(p => `<option ${p === (t.pri || 'Media') ? 'selected' : ''}>${p}</option>`).join('');
     document.getElementById('editar-eve-conjunto').innerHTML = todosLosConjuntos().map(c => `<option ${c.n === t.conj ? 'selected' : ''}>${c.n}</option>`).join('');
     document.getElementById('editar-eve-encargado').innerHTML = DATA.usuarios.filter(u => usuarioEstaActivo(u) || u.n === t.enc).map(u => `<option ${u.n === t.enc ? 'selected' : ''}>${u.n}</option>`).join('');
-    document.getElementById('editar-eve-fecha').value = fechaCortaAIso(t.vence);
+    // Una tarea sin plazo no trae fecha: se sugiere una por si la pasan a un tipo que sí vence
+    document.getElementById('editar-eve-fecha').value = (esTipoSinPlazo(t.tipo) && !t.vence) ? sugerirFechaVencimiento('Media') : valorInputFecha(fechaVenceTarea(t));
+    actualizarCamposPlazo('editar-eve');
   }
   closeOv('modal-detalle-eve');
   openOv('modal-editar-eve');
@@ -364,10 +379,12 @@ function guardarEdicionEventual() {
   t.obs = desc;
   if (esStaff()) {
     t.tipo = document.getElementById('editar-eve-tipo').value;
-    t.pri = document.getElementById('editar-eve-prioridad').value;
     t.conj = document.getElementById('editar-eve-conjunto').value;
     t.enc = document.getElementById('editar-eve-encargado').value;
-    t.vence = isoAFechaCorta(document.getElementById('editar-eve-fecha').value);
+    if (!esTipoSinPlazo(t.tipo)) {
+      t.pri = document.getElementById('editar-eve-prioridad').value;
+      t.vence = isoAFechaConAnio(document.getElementById('editar-eve-fecha').value);
+    }
   }
 
   guardarLocal();

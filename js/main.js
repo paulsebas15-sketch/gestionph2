@@ -130,9 +130,9 @@ function iniciales(nombre) {
 function poblarSelectMeses() {
   const sel = document.getElementById('sel-mes');
   const mesGuardado = localStorage.getItem('gph_mesSel');
-  const mesActual = MESES[new Date().getMonth()];
-  MES_SELECCIONADO = mesGuardado && MESES.includes(mesGuardado) ? mesGuardado : mesActual;
-  sel.innerHTML = MESES.map(m => `<option ${m === MES_SELECCIONADO ? 'selected' : ''}>${m}</option>`).join('');
+  const mesActual = claveMesDeFecha(new Date());
+  MES_SELECCIONADO = mesGuardado && listaMeses().includes(mesGuardado) ? mesGuardado : mesActual;
+  sel.innerHTML = opcionesMeses(MES_SELECCIONADO);
 }
 
 function poblarSelectConjuntos() {

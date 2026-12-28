@@ -36,9 +36,9 @@ function renderRendCardConjunto(conjuntoNombre, mes) {
   const avance = calcularAvanceRecurrente(conjuntoNombre, mes);
   const pctRecurrentes = avance.pct;
 
-  const eventualesConjunto = DATA.tareasEve.filter(t => t.conj === conjuntoNombre);
+  const eventualesConjunto = DATA.tareasEve.filter(t => t.conj === conjuntoNombre && !esTipoSinPlazo(t.tipo)); // sin proyectos/asamblea/sugerencias
   const cerradas = eventualesConjunto.filter(t => ESTADOS_FINALES.includes(t.est));
-  const vencidas = eventualesConjunto.filter(t => semaforo(t.vence, t.pri).icono === '🔴' && !ESTADOS_FINALES.includes(t.est));
+  const vencidas = eventualesConjunto.filter(t => semaforoEve(t).icono === '🔴' && !ESTADOS_FINALES.includes(t.est));
   // Mismo cálculo que Analítica (creadoEn/finalizadoEn) — antes usaba el campo "reg", casi
   // siempre vacío en los datos reales, así que este número nunca era confiable
   const diasProm = diasPromedioFinalizar(conjuntoNombre);

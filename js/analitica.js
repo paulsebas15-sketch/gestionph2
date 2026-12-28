@@ -29,11 +29,11 @@ function renderAnalitica() {
   const cumplimientos = conjuntos.map(c => ({ conjunto: c.n, pct: calcularAvanceRecurrente(c.n, mes).pct }));
 
   const ranking = conjuntos.map(c => {
-    const tareasConj = DATA.tareasEve.filter(t => t.conj === c.n);
+    const tareasConj = DATA.tareasEve.filter(t => t.conj === c.n && !esTipoSinPlazo(t.tipo));
     const finalizadasPct = tareasConj.length
       ? Math.round((tareasConj.filter(t => ESTADOS_FINALES.includes(t.est)).length / tareasConj.length) * 100)
       : 0;
-    const cambiosMes = tareasConj.filter(t => t.estUpdAt && MESES[new Date(t.estUpdAt).getMonth()] === mes).length;
+    const cambiosMes = tareasConj.filter(t => t.estUpdAt && claveMesDeFecha(new Date(t.estUpdAt)) === mes).length;
     return {
       conjunto: c.n, finalizadasPct, cambiosMes,
       cumplRecPct: calcularAvanceRecurrente(c.n, mes).pct,
@@ -63,7 +63,7 @@ function renderAnalitica() {
     </div>
     <div class="card">
       <div class="card-title">🏆 Ranking de gestión por conjunto</div>
-      <div style="font-size:9px;color:var(--txs);margin-bottom:8px">% finalizadas+aprobadas = sobre el total histórico de eventuales del conjunto. Cambios de estado = movimiento registrado en ${mes}. Días prom. = tiempo entre creación y finalización de sus tareas (solo cuenta tareas con ambas fechas registradas).</div>
+      <div style="font-size:9px;color:var(--txs);margin-bottom:8px">% finalizadas+aprobadas = sobre el total histórico de eventuales del conjunto. Cambios de estado = movimiento registrado en ${mes}. Días prom. = tiempo entre creación y finalización de sus tareas (solo cuenta tareas con ambas fechas registradas). No incluye proyectos, asamblea/presupuesto ni sugerencias.</div>
       <table class="tbl">
         <thead><tr><th>Conjunto</th><th>% Eventuales cerradas</th><th>Cambios de estado (${mes})</th><th>% Cumpl. recurrentes</th><th>Días prom. para finalizar</th></tr></thead>
         <tbody>${renderFilasRanking(ranking)}</tbody>
@@ -113,7 +113,7 @@ function renderFilasRanking(ranking) {
 // tareas que tengan ambas fechas capturadas (las migradas antes de este cambio no las tienen
 // todas, y las nuevas de aquí en adelante sí las irán acumulando)
 function diasPromedioFinalizar(conjuntoNombre) {
-  const todas = [...DATA.tareasEve, ...DATA.tareasArchivo].filter(t => t.conj === conjuntoNombre && t.creadoEn && t.finalizadoEn);
+  const todas = [...DATA.tareasEve, ...DATA.tareasArchivo].filter(t => t.conj === conjuntoNombre && t.creadoEn && t.finalizadoEn && !esTipoSinPlazo(t.tipo));
   if (!todas.length) return null;
   const dias = todas.map(t => (t.finalizadoEn - t.creadoEn) / 86400000);
   return Math.round((dias.reduce((s, d) => s + d, 0) / dias.length) * 10) / 10;

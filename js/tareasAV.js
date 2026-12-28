@@ -92,8 +92,8 @@ function renderFilaTareaAV(t) {
       <td style="font-size:10px">${t.enc || '–'}</td>
       <td>${t.pri ? badgePrioridadHtml(t.pri) : '<span style="font-size:9px;color:var(--txs)">–</span>'}</td>
       <td>${badgeEstadoHtml(t.est)}</td>
-      <td style="font-size:10px">${t.vence || '–'}</td>
-      <td>${t.vence ? semaforoHtml(t.vence, t.pri) : ''}</td>
+      <td style="font-size:10px">${textoVence(t)}</td>
+      <td>${t.vence ? semaforoHtml(fechaVenceTarea(t), t.pri) : ''}</td>
     </tr>`;
 }
 
@@ -127,7 +127,7 @@ function crearTareaAV() {
   DATA.tareasAV.push({
     id, n: nombre, obs: desc, tipo, enc: encargado, ra: usuario ? usuario.n : '',
     pri: prioridad, est: 'Nuevo', estUpdAt: Date.now(), creadoEn: Date.now(),
-    vence: isoAFechaCorta(fechaIso), coms: []
+    vence: isoAFechaConAnio(fechaIso), coms: []
   });
   closeOv('modal-nueva-av');
   guardarLocal();
@@ -147,9 +147,9 @@ function abrirDetalleTareaAV(id) {
   document.getElementById('detalle-av-prioridad').outerHTML = (t.pri ? badgePrioridadHtml(t.pri) : '<span></span>').replace('<span', '<span id="detalle-av-prioridad"');
   document.getElementById('detalle-av-estado').outerHTML = badgeEstadoHtml(t.est).replace('<span', '<span id="detalle-av-estado"');
   document.getElementById('detalle-av-tipo').textContent = t.tipo || '';
-  document.getElementById('detalle-av-sem').innerHTML = t.vence ? semaforoHtml(t.vence, t.pri) + ` Vence ${t.vence}` : 'Sin fecha de vencimiento';
+  document.getElementById('detalle-av-sem').innerHTML = t.vence ? semaforoHtml(fechaVenceTarea(t), t.pri) + ` Vence ${textoVence(t)}` : 'Sin fecha de vencimiento';
   document.getElementById('detalle-av-obs').textContent = t.obs || '';
-  document.getElementById('detalle-av-fechas').textContent = `Creada: ${t.creadoEn ? fechaCortaCol(new Date(t.creadoEn)) : '–'} · Vence: ${t.vence || '–'}`;
+  document.getElementById('detalle-av-fechas').textContent = `Creada: ${t.creadoEn ? fechaCortaCol(new Date(t.creadoEn)) : '–'} · Vence: ${textoVence(t)}`;
   document.getElementById('detalle-av-coms').innerHTML = (t.coms || []).length
     ? t.coms.map(c => `<div style="font-size:10px;padding:5px 0;border-bottom:.5px solid var(--brd)">${c}</div>`).join('')
     : '<div style="font-size:10px;color:var(--txs)">Sin comentarios</div>';
@@ -215,7 +215,7 @@ function abrirEditarAV() {
   document.getElementById('editar-av-tipo').innerHTML = TIPOS_AV.map(tp => `<option ${tp === t.tipo ? 'selected' : ''}>${tp}</option>`).join('');
   document.getElementById('editar-av-prioridad').innerHTML = PRIORIDADES.map(p => `<option ${p === t.pri ? 'selected' : ''}>${p}</option>`).join('');
   document.getElementById('editar-av-encargado').innerHTML = DATA.usuarios.filter(u => u.rol === 'staff').map(u => `<option ${u.n === t.enc ? 'selected' : ''}>${u.n}</option>`).join('');
-  document.getElementById('editar-av-fecha').value = t.vence ? fechaCortaAIso(t.vence) : '';
+  document.getElementById('editar-av-fecha').value = valorInputFecha(fechaVenceTarea(t));
   closeOv('modal-detalle-av');
   openOv('modal-editar-av');
 }
@@ -235,7 +235,7 @@ function guardarEdicionAV() {
   t.pri = document.getElementById('editar-av-prioridad').value;
   t.enc = document.getElementById('editar-av-encargado').value;
   const fechaIso = document.getElementById('editar-av-fecha').value;
-  t.vence = fechaIso ? isoAFechaCorta(fechaIso) : null;
+  t.vence = isoAFechaConAnio(fechaIso);
 
   guardarLocal();
   guardarTareaAVEnSupabase(id); // guardado individual: solo esta tarea, ninguna otra se toca

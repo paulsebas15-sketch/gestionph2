@@ -80,8 +80,8 @@ function renderCalendario() {
 
 function renderVistaMes() {
   const mes = getMes();
-  const anio = new Date().getFullYear();
-  const mesIdx = MESES.indexOf(mes);
+  const anio = anioDeMes(mes);
+  const mesIdx = idxMes(mes);
   const eventos = eventosDelMes(mes);
 
   const porFecha = {};
@@ -112,7 +112,7 @@ function renderVistaMes() {
   return `
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <div class="card-title" style="margin:0">📅 ${mes} ${anio}${CONJUNTO_SELECCIONADO && CONJUNTO_SELECCIONADO !== 'Todos' ? ` · ${CONJUNTO_SELECCIONADO}` : ''}</div>
+        <div class="card-title" style="margin:0">📅 ${nombreMes(mes)} ${anio}${CONJUNTO_SELECCIONADO && CONJUNTO_SELECCIONADO !== 'Todos' ? ` · ${CONJUNTO_SELECCIONADO}` : ''}</div>
         <button class="btn btn-v btn-sm" onclick="abrirNuevoEvento()">➕ Nuevo evento</button>
       </div>
       <div class="cal-grid">

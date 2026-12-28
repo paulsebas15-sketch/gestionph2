@@ -104,7 +104,7 @@ function renderTareaRow(conjunto, mes, tarea) {
   const origenFecha = tarea.fechaVariable ? '' : (esAutoCalculada ? ' (desde Calendario)' : '');
   let subtitulo;
   if (tarea.fechaIndividual && !tarea.fechaVariable && !esAutoCalculada) {
-    subtitulo = `<input type="date" class="form-input" style="padding:2px 4px;font-size:9px;width:118px" value="${fechaCortaAIso(fechaMostrada)}" onchange="guardarFechaIndividualRec('${conjunto}','${mes}',${tarea._idx},this.value)">`;
+    subtitulo = `<input type="date" class="form-input" style="padding:2px 4px;font-size:9px;width:118px" value="${valorInputFecha(fechaLimiteRecADate(fechaMostrada, mes))}" onchange="guardarFechaIndividualRec('${conjunto}','${mes}',${tarea._idx},this.value)">`;
   } else if (tarea.fechaVariable || fechaMostrada) {
     subtitulo = fechaMostrada ? `Vence: ${fechaMostrada}${origenFecha}` : 'Sin fecha fijada este mes (definir en Admin)';
   } else {
@@ -132,7 +132,7 @@ function renderTareaRow(conjunto, mes, tarea) {
         <div class="check-sub">${subtitulo}</div>
       </div>
       ${veces > 1 ? `<div class="rec-count">${doneCount}/${veces}</div>` : ''}
-      ${fechaMostrada ? `<div style="flex-shrink:0">${semaforoHtml(fechaMostrada, 'Media')}</div>` : ''}
+      ${fechaMostrada ? `<div style="flex-shrink:0">${semaforoHtml(fechaLimiteRecADate(fechaMostrada, mes), 'Media')}</div>` : ''}
       <div class="check-actions">
         <button class="icon-btn" title="${tarea.desc || ''}" onclick="alert('${(tarea.desc || 'Sin descripción').replace(/'/g, "\\'")}')">ℹ️</button>
         <button class="icon-btn" onclick="abrirComentariosRecurrente('${conjunto}',${tarea._idx})">💬${numComentarios ? ` <span style="font-size:8px;background:var(--rj);color:white;border-radius:8px;padding:0 3px">${numComentarios}</span>` : ''}</button>
