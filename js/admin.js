@@ -133,7 +133,7 @@ function renderAdmin() {
       <div class="card" style="grid-column:1/-1">
         <div class="section-title">🔁 Tareas Recurrentes (base)</div>
         <table class="tbl">
-          <thead><tr><th>Tarea</th><th>Aplica a</th><th>Frec.</th><th>Veces/mes</th><th>Bimestral</th><th>Foto</th><th>Pts. eval.</th><th></th></tr></thead>
+          <thead><tr><th>Tarea</th><th>Aplica a</th><th>Frec.</th><th>Veces/mes</th><th>Bimestral</th><th>Fotos</th><th>Pts. eval.</th><th></th></tr></thead>
           <tbody>${renderFilasTareasRec()}</tbody>
         </table>
         <button class="btn btn-v btn-sm" style="margin-top:8px" onclick="abrirNuevaTareaRecurrente()">+ Nueva tarea recurrente</button>
@@ -235,6 +235,7 @@ function guardarConjunto() {
       if (ESTADO[nombreActual]) { ESTADO[nuevoNombre] = ESTADO[nombreActual]; delete ESTADO[nombreActual]; }
       if (REC_COMS[nombreActual]) { REC_COMS[nuevoNombre] = REC_COMS[nombreActual]; delete REC_COMS[nombreActual]; }
       if (EVAL_MANUAL[nombreActual]) { EVAL_MANUAL[nuevoNombre] = EVAL_MANUAL[nombreActual]; delete EVAL_MANUAL[nombreActual]; }
+      if (EVAL_CIERRE[nombreActual]) { EVAL_CIERRE[nuevoNombre] = EVAL_CIERRE[nombreActual]; delete EVAL_CIERRE[nombreActual]; }
       DATA.tareasEve.forEach(t => { if (t.conj === nombreActual) t.conj = nuevoNombre; });
       DATA.usuarios.forEach(u => {
         if (u.conjuntos) u.conjuntos = u.conjuntos.map(cn => cn === nombreActual ? nuevoNombre : cn);
@@ -606,12 +607,12 @@ function renderFilasTareasRec() {
     if (t.deleted) return '';
     return `
       <tr>
-        <td style="font-size:10px">${t.n}</td>
+        <td style="font-size:10px">${t.n}${t.soloAdmin ? ' <span title="Solo la marca un administrador">🔒</span>' : ''}</td>
         <td style="font-size:9px;color:var(--txs)">${etiquetaTipo(t.aplica)}</td>
         <td style="font-size:9px;color:var(--txs)">${t.frec || 'mensual'}</td>
         <td style="font-size:10px;text-align:center">${t.veces || 1}</td>
         <td style="font-size:10px;text-align:center;${t.bimestral ? 'color:var(--vm)' : ''}">${t.bimestral ? '✓' : '—'}</td>
-        <td style="font-size:10px;text-align:center;${t.foto ? 'color:var(--vm)' : ''}">${t.foto ? '📷' : '—'}</td>
+        <td style="font-size:10px;text-align:center;${fotosConfiguradas(t) ? 'color:var(--vm)' : ''}">${fotosConfiguradas(t) ? `📷 ${fotosConfiguradas(t)}` : '—'}</td>
         <td style="font-size:10px;text-align:center">${t.autoEval === false ? '—' : (t.evalPts ?? 1)}</td>
         <td>
           <button class="btn btn-sm btn-g" style="font-size:9px;padding:2px 6px" onclick="abrirEditarTareaRecurrente(${idx})">✏️</button>
@@ -619,6 +620,11 @@ function renderFilasTareasRec() {
         </td>
       </tr>`;
   }).join('') || '<tr><td colspan="8" style="font-size:10px;color:var(--txs);text-align:center;padding:10px">Sin tareas recurrentes</td></tr>';
+}
+
+// Fotos que pide la tarea con las reglas vigentes desde enero 2027 (lo que se edita en Admin)
+function fotosConfiguradas(t) {
+  return t.fotosReq === undefined ? (t.foto ? 1 : 0) : t.fotosReq;
 }
 
 // Frecuencia determina veces/bimestral automáticamente — evita pedirlos por separado
@@ -635,7 +641,9 @@ function abrirNuevaTareaRecurrente() {
   document.getElementById('rec-puntos').value = '1';
   document.getElementById('rec-limite').value = '';
   document.getElementById('rec-cuando').value = '';
-  document.getElementById('rec-foto').checked = false;
+  document.getElementById('rec-fotos').value = '0';
+  document.getElementById('rec-fotos-detalle').value = '';
+  document.getElementById('rec-solo-admin').checked = false;
   document.getElementById('rec-fecha-variable').checked = false;
   document.getElementById('rec-fecha-individual').checked = false;
   openOv('modal-tarea-rec');
@@ -654,7 +662,9 @@ function abrirEditarTareaRecurrente(idx) {
   document.getElementById('rec-puntos').value = String(t.evalPts ?? 1);
   document.getElementById('rec-limite').value = t.limite || '';
   document.getElementById('rec-cuando').value = t.cuando || '';
-  document.getElementById('rec-foto').checked = !!t.foto;
+  document.getElementById('rec-fotos').value = String(fotosConfiguradas(t));
+  document.getElementById('rec-fotos-detalle').value = t.fotosDetalle || '';
+  document.getElementById('rec-solo-admin').checked = !!t.soloAdmin;
   document.getElementById('rec-fecha-variable').checked = !!t.fechaVariable;
   document.getElementById('rec-fecha-individual').checked = !!t.fechaIndividual;
   openOv('modal-tarea-rec');
@@ -669,7 +679,9 @@ function guardarTareaRecurrente() {
   const evalPts = parseInt(document.getElementById('rec-puntos').value, 10) || 0;
   const limite = document.getElementById('rec-limite').value.trim();
   const cuando = document.getElementById('rec-cuando').value.trim();
-  const foto = document.getElementById('rec-foto').checked;
+  const fotosReq = parseInt(document.getElementById('rec-fotos').value, 10) || 0;
+  const fotosDetalle = document.getElementById('rec-fotos-detalle').value.trim() || null;
+  const soloAdmin = document.getElementById('rec-solo-admin').checked;
   const fechaVariable = document.getElementById('rec-fecha-variable').checked;
   const fechaIndividual = document.getElementById('rec-fecha-individual').checked;
   const veces = FRECUENCIA_A_VECES[frec] || 1;
@@ -680,12 +692,13 @@ function guardarTareaRecurrente() {
   let idxGuardado;
   if (editIdx >= 0) {
     const t = DATA.tareasRec[editIdx];
-    Object.assign(t, { n: nombre, desc, frec, aplica, veces, bimestral, foto, fechaVariable, fechaIndividual, autoEval, evalPts, cuando, limite });
+    // "foto" (regla de 2026) no se toca al editar: los meses viejos conservan cómo se trabajaron
+    Object.assign(t, { n: nombre, desc, frec, aplica, veces, bimestral, fotosReq, fotosDetalle, soloAdmin, fechaVariable, fechaIndividual, autoEval, evalPts, cuando, limite });
     idxGuardado = editIdx;
     toast('✓ Tarea recurrente actualizada');
   } else {
     idxGuardado = DATA.tareasRec.length;
-    DATA.tareasRec.push({ n: nombre, desc, aplica, frec, veces, cuando, limite, bimestral, foto, fechaVariable, fechaIndividual, autoEval, evalPts, deleted: false });
+    DATA.tareasRec.push({ n: nombre, desc, aplica, frec, veces, cuando, limite, bimestral, foto: fotosReq > 0, fotosReq, fotosDetalle, soloAdmin, fechaVariable, fechaIndividual, autoEval, evalPts, deleted: false });
     // Los slots vacíos (recurrentes_estado/comentarios) se crean solo localmente aquí, para que
     // la tarea se vea de inmediato en Recurrentes — NO se pre-insertan en Supabase: cada casilla
     // se crea sola en Supabase con su primer valor real la primera vez que alguien la toque.

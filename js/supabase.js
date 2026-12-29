@@ -129,7 +129,7 @@ async function cargarTodoDesdeSupabase() {
   const [
     conjuntosRes, usuariosRes, delegadoConjRes, catalogoRes,
     eventualesRes, archivoRes, estadoRes, comsRes, evalRes,
-    fechasRes, fechasGlobalRes, avRes, eventosRes, horariosRes, sabadosRes, festivosRes, vacacionesRes
+    fechasRes, fechasGlobalRes, avRes, eventosRes, horariosRes, sabadosRes, festivosRes, vacacionesRes, cierreRes
   ] = await Promise.all([
     SB.from('conjuntos').select('*'),
     SB.from('usuarios').select('*').order('nombre'), // orden fijo: el índice local (cedulas → idx) no debe cambiar entre cargas
@@ -147,7 +147,8 @@ async function cargarTodoDesdeSupabase() {
     SB.from('horarios_delegados').select('*'),
     SB.from('sabados_libres').select('*'),
     SB.from('festivos').select('*'),
-    SB.from('vacaciones').select('*')
+    SB.from('vacaciones').select('*'),
+    SB.from('evaluacion_cierre').select('*')
   ]);
 
   // horariosRes/sabadosRes/festivosRes/vacacionesRes se dejan AFUERA de esta validación a
@@ -157,6 +158,7 @@ async function cargarTodoDesdeSupabase() {
   if (horariosRes.error) console.error('No se pudieron cargar horarios de delegados (¿falta correr supabase_horarios_ausencias.sql?):', horariosRes.error.message);
   if (sabadosRes.error) console.error('No se pudieron cargar sábados libres (¿falta correr supabase_horarios_ausencias.sql?):', sabadosRes.error.message);
   if (festivosRes.error) console.error('No se pudieron cargar festivos (¿falta correr supabase_festivos.sql?):', festivosRes.error.message);
+  if (cierreRes.error) console.error('No se pudo cargar el cierre de evaluaciones (¿falta correr supabase_recurrentes_evaluacion_2027.sql?):', cierreRes.error.message);
   if (vacacionesRes.error) console.error('No se pudieron cargar vacaciones (¿falta correr supabase_vacaciones.sql?):', vacacionesRes.error.message);
 
   const primerError = [conjuntosRes, usuariosRes, delegadoConjRes, catalogoRes, eventualesRes,
@@ -201,6 +203,7 @@ async function cargarTodoDesdeSupabase() {
     n: t.nombre, desc: t.descripcion, aplica: t.aplica, frec: t.frecuencia, veces: t.veces,
     cuando: t.cuando, limite: t.limite, bimestral: t.bimestral, foto: t.foto,
     fechaVariable: t.fecha_variable, fechaIndividual: t.fecha_individual,
+    fotosReq: t.fotos_req, fotosDetalle: t.fotos_detalle, soloAdmin: t.solo_admin,
     autoEval: t.auto_eval, evalPts: t.eval_pts, deleted: t.deleted, _supabaseId: t.id
   }));
 
@@ -239,6 +242,12 @@ async function cargarTodoDesdeSupabase() {
   (evalRes.data || []).forEach(r => {
     evalManual[r.conjunto] = evalManual[r.conjunto] || {};
     evalManual[r.conjunto][r.mes] = { tareas: r.tareas || {}, cartera: r.cartera, asistencia: r.asistencia };
+  });
+
+  const evalCierre = {};
+  (cierreRes.data || []).forEach(r => {
+    evalCierre[r.conjunto] = evalCierre[r.conjunto] || {};
+    evalCierre[r.conjunto][r.mes] = { obs: r.observaciones || {}, valor: r.valor === null ? null : Number(r.valor) };
   });
 
   const fechasLimiteRec = {};
@@ -292,7 +301,7 @@ async function cargarTodoDesdeSupabase() {
   const snap = {
     conjuntos, usuarios, cedulas, cedActivos, tareasRec, tareasEve,
     deletedEveIds: [], tareasArchivo, tareasAV, eventosCalendario,
-    estado, recComs, evalManual, fechasLimiteRec, fechasLimiteRecGlobal,
+    estado, recComs, evalManual, evalCierre, fechasLimiteRec, fechasLimiteRecGlobal,
     horariosDelegados, sabadosLibres, festivos, vacaciones
   };
   aplicarSnapshotDesdeLocal(snap);
@@ -312,6 +321,7 @@ function filaCatalogoRec(t) {
     nombre: t.n, descripcion: t.desc, aplica: t.aplica, frecuencia: t.frec,
     veces: t.veces, cuando: t.cuando, limite: t.limite, bimestral: !!t.bimestral, foto: !!t.foto,
     fecha_variable: !!t.fechaVariable, fecha_individual: !!t.fechaIndividual,
+    fotos_req: t.fotosReq, fotos_detalle: t.fotosDetalle, solo_admin: t.soloAdmin,
     auto_eval: !!t.autoEval, eval_pts: t.evalPts, deleted: !!t.deleted
   };
 }
@@ -699,6 +709,38 @@ function programarGuardadoEvalManual(conjunto, mes) {
   _evalManualTimers[clave] = setTimeout(() => guardarEvalManualEnSupabase(conjunto, mes), SAVE_DELAY);
 }
 
+// Cierre de la evaluación (observaciones y valor a cancelar) de UN conjunto/mes. Tabla aparte y
+// solo Staff: evaluacion_manual la pueden leer los delegados.
+let _evalCierreTimers = {};
+function filaEvalCierre(conjunto, mes, cierre) {
+  const usuario = usuarioActual();
+  return {
+    conjunto, mes, observaciones: cierre.obs || {}, valor: cierre.valor ?? null,
+    actualizado_por: usuario ? usuario.n : null, actualizado_en: new Date().toISOString()
+  };
+}
+
+async function guardarEvalCierreEnSupabase(conjunto, mes) {
+  const cierre = EVAL_CIERRE[conjunto] && EVAL_CIERRE[conjunto][mes];
+  if (!cierre || !esStaff()) return;
+  const { error } = await SB.from('evaluacion_cierre')
+    .upsert(filaEvalCierre(conjunto, mes, cierre), { onConflict: 'conjunto,mes' });
+  if (error) {
+    console.error('Error guardando cierre de evaluación en Supabase:', error.message);
+    actualizarIndicadorSync('offline');
+    toast('⚠️ No se guardaron las observaciones o el valor de la evaluación. Revisa tu conexión.', 6000);
+    return;
+  }
+  actualizarIndicadorSync('synced');
+}
+
+function programarGuardadoEvalCierre(conjunto, mes) {
+  guardarLocal();
+  const clave = `${conjunto}|${mes}`;
+  clearTimeout(_evalCierreTimers[clave]);
+  _evalCierreTimers[clave] = setTimeout(() => guardarEvalCierreEnSupabase(conjunto, mes), SAVE_DELAY);
+}
+
 // ═══════════════════════════════════════════════════════════════
 // GUARDADO QUIRÚRGICO — fechas límite (fechas_limite, fechas_limite_global)
 // ═══════════════════════════════════════════════════════════════
@@ -960,6 +1002,7 @@ async function restaurarBackupEnSupabase(snap) {
       id: t._supabaseId, nombre: t.n, descripcion: t.desc, aplica: t.aplica, frecuencia: t.frec,
       veces: t.veces, cuando: t.cuando, limite: t.limite, bimestral: !!t.bimestral, foto: !!t.foto,
       fecha_variable: !!t.fechaVariable, fecha_individual: !!t.fechaIndividual,
+      fotos_req: t.fotosReq, fotos_detalle: t.fotosDetalle, solo_admin: t.soloAdmin,
       auto_eval: !!t.autoEval, eval_pts: t.evalPts, deleted: !!t.deleted
     }));
     if (catalogoRows.length) resultados.push(SB.from('tareas_recurrentes_catalogo').upsert(catalogoRows, { onConflict: 'id' }));
@@ -1030,6 +1073,12 @@ async function restaurarBackupEnSupabase(snap) {
     });
   });
   if (evalRows.length) resultados.push(SB.from('evaluacion_manual').upsert(evalRows, { onConflict: 'conjunto,mes' }));
+
+  const cierreRows = [];
+  Object.entries(snap.evalCierre || {}).forEach(([conjunto, meses]) => {
+    Object.entries(meses).forEach(([mes, cierre]) => cierreRows.push(filaEvalCierre(conjunto, mes, cierre)));
+  });
+  if (cierreRows.length && esStaff()) resultados.push(SB.from('evaluacion_cierre').upsert(cierreRows, { onConflict: 'conjunto,mes' }));
 
   const fechasRows = [];
   Object.entries(snap.fechasLimiteRec || {}).forEach(([conjunto, meses]) => {

@@ -180,6 +180,165 @@ function calcularNotaEvaluacion(conjuntoNombre, mes) {
   return { nota, items, gestionEve, asistencia, pesoTotal, ganadoTotal: Math.round(ganadoTotal * 10) / 10 };
 }
 
+// ─── CIERRE DEL MES (desde enero 2027) ───────────────────────
+// Observación obligatoria en cada ítem que quede por debajo de su puntaje máximo, valor a
+// cancelar escrito a mano al final, y descarga de la evaluación en PDF. Solo Staff.
+const ITEM_EVENTUALES = 'Gestión tareas eventuales';
+const ITEM_ASISTENCIA = 'Asistencia y puntualidad';
+let EVAL_MARCAR_FALTANTES = null; // "conjunto|mes" tras intentar descargar con observaciones pendientes
+
+function ensureEvalCierre(conjunto, mes) {
+  EVAL_CIERRE[conjunto] = EVAL_CIERRE[conjunto] || {};
+  EVAL_CIERRE[conjunto][mes] = EVAL_CIERRE[conjunto][mes] || { obs: {}, valor: null };
+  return EVAL_CIERRE[conjunto][mes];
+}
+
+function filasEvaluacion(res) {
+  return [
+    ...res.items.map(i => ({ nombre: i.tarea, peso: i.peso, ganado: i.ganado, excluida: !!i.excluida })),
+    { nombre: ITEM_EVENTUALES, peso: res.gestionEve.peso, ganado: res.gestionEve.ganado, excluida: false },
+    { nombre: ITEM_ASISTENCIA, peso: res.asistencia.peso, ganado: res.asistencia.ganado, excluida: false }
+  ];
+}
+
+function bajoLoEsperado(fila) {
+  return !fila.excluida && fila.ganado < fila.peso - 0.001;
+}
+
+function filaObservacionEval(fila, conjunto, mes) {
+  if (!reglasNuevasActivas(mes) || !bajoLoEsperado(fila)) return '';
+  const texto = ensureEvalCierre(conjunto, mes).obs[fila.nombre] || '';
+  const falta = EVAL_MARCAR_FALTANTES === `${conjunto}|${mes}` && !texto.trim();
+  return `
+    <tr>
+      <td colspan="4" style="padding-top:0">
+        <textarea class="form-input" rows="2" style="width:100%;font-size:10px;padding:5px 7px;resize:vertical${falta ? ';border-color:var(--rj)' : ''}" data-foco="obs-${escHtml(fila.nombre)}" data-item="${escHtml(fila.nombre)}" placeholder="Observación: por qué quedó por debajo de ${fila.peso} (obligatoria)" oninput="guardarObsEval('${conjunto}','${mes}',this)">${escHtml(texto)}</textarea>
+      </td>
+    </tr>`;
+}
+
+function guardarObsEval(conjunto, mes, el) {
+  ensureEvalCierre(conjunto, mes).obs[el.dataset.item] = el.value;
+  if (el.value.trim()) el.style.borderColor = '';
+  programarGuardadoEvalCierre(conjunto, mes); // guardado individual: solo este conjunto/mes
+}
+
+function pesosCol(valor) {
+  return valor === null || valor === undefined ? '' : '$ ' + Number(valor).toLocaleString('es-CO', { maximumFractionDigits: 0 });
+}
+
+function guardarValorEval(conjunto, mes, el) {
+  const digitos = el.value.replace(/\D/g, '');
+  ensureEvalCierre(conjunto, mes).valor = digitos ? Number(digitos) : null;
+  if (digitos) el.style.borderColor = '';
+  programarGuardadoEvalCierre(conjunto, mes);
+}
+
+function renderCierreEval(conjunto, mes) {
+  if (!reglasNuevasActivas(mes)) return '';
+  const { valor } = ensureEvalCierre(conjunto, mes);
+  const falta = EVAL_MARCAR_FALTANTES === `${conjunto}|${mes}` && valor === null;
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
+      <label style="font-size:11px;font-weight:700;display:flex;align-items:center;gap:8px">Valor a cancelar
+        <input class="form-input" inputmode="numeric" style="width:140px;padding:5px 8px;font-size:12px;text-align:right${falta ? ';border-color:var(--rj)' : ''}" data-foco="valor" placeholder="$ 0" value="${pesosCol(valor)}" oninput="guardarValorEval('${conjunto}','${mes}',this)" onblur="this.value=pesosCol(ensureEvalCierre('${conjunto}','${mes}').valor)">
+      </label>
+      <button class="btn btn-v" onclick="descargarEvaluacionPDF('${conjunto}','${mes}')">📥 Descargar evaluación</button>
+    </div>`;
+}
+
+// Vuelve a pintar tras cambiar un puntaje sin sacar a la persona del campo al que ya pasó. La
+// espera corta deja terminar el clic en curso (ej. sobre el botón de descargar).
+function refrescarEvaluacion() {
+  setTimeout(() => {
+    const cont = document.getElementById('content-evaluacion');
+    if (!cont) return;
+    const activo = cont.contains(document.activeElement) ? document.activeElement : null;
+    const foco = activo && activo.dataset.foco;
+    const previo = foco ? { valor: activo.value, ini: activo.selectionStart, fin: activo.selectionEnd } : null;
+    renderEvaluacion();
+    if (!foco) return;
+    const nuevo = [...cont.querySelectorAll('[data-foco]')].find(e => e.dataset.foco === foco);
+    if (!nuevo) return;
+    nuevo.value = previo.valor;
+    nuevo.focus({ preventScroll: true });
+    nuevo.setSelectionRange(previo.ini, previo.fin);
+  }, 200);
+}
+
+// Las fuentes estándar de jsPDF no tienen emojis ni comillas tipográficas
+function textoPDF(texto) {
+  return String(texto || '').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[–—]/g, '-').replace(/…/g, '...')
+    .replace(/[^\n\x20-\x7E\u00A0-\u00FF]/g, '').trim();
+}
+
+function descargarEvaluacionPDF(conjunto, mes) {
+  if (typeof window.jspdf === 'undefined') { toast('Librería jsPDF no cargada'); return; }
+  const res = calcularNotaEvaluacion(conjunto, mes);
+  const filas = filasEvaluacion(res);
+  const cierre = ensureEvalCierre(conjunto, mes);
+  const sinObs = filas.filter(f => bajoLoEsperado(f) && !(cierre.obs[f.nombre] || '').trim());
+  if (sinObs.length || cierre.valor === null) {
+    EVAL_MARCAR_FALTANTES = `${conjunto}|${mes}`;
+    renderEvaluacion();
+    const faltan = [];
+    if (sinObs.length) faltan.push(`${sinObs.length} observación(es), marcadas en rojo`);
+    if (cierre.valor === null) faltan.push('el valor a cancelar');
+    toast(`Para descargar falta: ${faltan.join(' y ')}`, 6000);
+    return;
+  }
+  EVAL_MARCAR_FALTANTES = null;
+
+  const c = conjuntoPorNombre(conjunto);
+  const usuario = usuarioActual();
+  const periodo = `${nombreMes(mes)} ${anioDeMes(mes)}`;
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+  if (LOGO_BASE64) {
+    try { doc.addImage(LOGO_BASE64, 'PNG', 150, 10, 45, 27); } catch (e) { console.error('Error insertando logo en PDF', e); }
+  }
+  doc.setFontSize(16);
+  doc.setTextColor(26, 58, 42);
+  doc.text('Evaluación de gestión', 14, 20);
+  doc.setFontSize(10);
+  doc.setTextColor(80, 80, 80);
+  doc.text(textoPDF(`Conjunto: ${conjunto} (${etiquetaTipo(tipoConjunto(conjunto))})`), 14, 27);
+  doc.text(textoPDF(`Delegado: ${c ? c.del : ''}`), 14, 32);
+  doc.text(`Mes: ${periodo}`, 14, 37);
+
+  doc.autoTable({
+    startY: 43,
+    head: [['Ítem', 'Esperado', 'Obtenido', 'Observación']],
+    body: filas.map(f => [
+      textoPDF(f.nombre), f.peso, f.excluida ? 'No aplica' : Math.round(f.ganado * 10) / 10,
+      bajoLoEsperado(f) ? textoPDF(cierre.obs[f.nombre]) : ''
+    ]),
+    styles: { fontSize: 8, valign: 'middle' },
+    headStyles: { fillColor: [45, 90, 61] },
+    columnStyles: { 0: { cellWidth: 65 }, 1: { halign: 'center', cellWidth: 18 }, 2: { halign: 'center', cellWidth: 18 } },
+    margin: { left: 14, right: 14, bottom: 18 }
+  });
+
+  let y = doc.lastAutoTable.finalY + 10;
+  if (y > doc.internal.pageSize.height - 30) { doc.addPage(); y = 20; }
+  doc.setFontSize(11);
+  doc.setTextColor(26, 58, 42);
+  doc.text(`Resultado: ${res.ganadoTotal} de ${res.pesoTotal} puntos = ${res.nota}% (${clasificacionEval(res.nota).label})`, 14, y);
+  doc.setFontSize(13);
+  doc.text(`Valor a cancelar: ${pesosCol(cierre.valor)}`, 14, y + 8);
+
+  const paginas = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= paginas; i++) {
+    doc.setPage(i);
+    doc.setFontSize(8);
+    doc.setTextColor(150, 150, 150);
+    doc.text(textoPDF(`Descargada por ${usuario ? usuario.n : ''} · ${tsCol()}`), 14, doc.internal.pageSize.height - 10);
+  }
+  doc.save(`Evaluacion_${carpetaFotosConjunto(conjunto).replace(/\s+/g, '_')}_${periodo.replace(' ', '_')}.pdf`);
+  renderEvaluacion();
+  toast('📥 Evaluación descargada');
+}
+
 function renderEvaluacion() {
   const cont = document.getElementById('content-evaluacion');
   if (!cont) return;
@@ -223,7 +382,9 @@ function renderDetalleEval(conjuntoNombre, mes) {
   const res = calcularNotaEvaluacion(conjuntoNombre, mes);
   const clasif = clasificacionEval(res.nota);
 
-  const filasItems = res.items.map(item => renderFilaItemEval(item, conjuntoNombre, mes)).join('');
+  const obs = fila => filaObservacionEval(fila, conjuntoNombre, mes);
+  const filasCierre = filasEvaluacion(res);
+  const filasItems = res.items.map((item, i) => renderFilaItemEval(item, conjuntoNombre, mes) + obs(filasCierre[i])).join('');
   const filaGestionEve = `
     <tr>
       <td><strong>⭐ Gestión tareas eventuales</strong><div style="font-size:8px;color:var(--txs)">Auto: ${res.gestionEve.puntos}/${res.gestionEve.poolSize} pool del mes (${res.gestionEve.pct}%) · ≥85%→3pts · 68-84%→2pts · 50-67%→1pt · No cuenta proyectos, asamblea ni sugerencias</div></td>
@@ -237,7 +398,7 @@ function renderDetalleEval(conjuntoNombre, mes) {
       <td style="text-align:center">${PESO_ASISTENCIA}</td>
       <td style="text-align:center"><span style="font-size:9px;color:var(--nr)">manual</span></td>
       <td style="text-align:center">
-        <input class="form-input" style="width:60px;padding:3px 5px;font-size:10px;text-align:center" id="eval-asistencia-score" value="${res.asistencia.score ?? ''}" placeholder="0-100" onblur="guardarAsistenciaEval('${conjuntoNombre}','${mes}',this.value)">
+        <input class="form-input" style="width:60px;padding:3px 5px;font-size:10px;text-align:center" id="eval-asistencia-score" data-foco="asistencia" value="${res.asistencia.score ?? ''}" placeholder="0-100" onblur="guardarAsistenciaEval('${conjuntoNombre}','${mes}',this.value)">
       </td>
     </tr>`;
 
@@ -250,13 +411,14 @@ function renderDetalleEval(conjuntoNombre, mes) {
       <div style="font-size:9px;color:var(--txs);margin-bottom:8px">🔵 Auto = calculado por el sistema · 🟠 Manual = ingresado por gerencia</div>
       <table class="tbl">
         <thead><tr><th>Ítem</th><th style="text-align:center">Peso</th><th style="text-align:center">Tipo</th><th style="text-align:center">Puntaje</th></tr></thead>
-        <tbody>${filasItems}${filaGestionEve}${filaAsistencia}</tbody>
+        <tbody>${filasItems}${filaGestionEve}${obs(filasCierre[res.items.length])}${filaAsistencia}${obs(filasCierre[res.items.length + 1])}</tbody>
       </table>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding-top:8px;border-top:1px solid var(--brd)">
         <strong style="font-size:11px">TOTAL ${mes}</strong>
         <strong style="font-size:12px;color:var(--rj)">${res.ganadoTotal}/${res.pesoTotal} pts = ${res.nota}%</strong>
       </div>
-      <div style="font-size:8px;color:var(--txs);margin-top:6px">Los puntajes manuales se guardan solos al salir del campo.</div>
+      ${renderCierreEval(conjuntoNombre, mes)}
+      <div style="font-size:8px;color:var(--txs);margin-top:6px">${reglasNuevasActivas(mes) ? 'Puntajes, observaciones y valor se guardan solos.' : 'Los puntajes manuales se guardan solos al salir del campo.'}</div>
     </div>
   `;
 }
@@ -267,7 +429,7 @@ function renderFilaItemEval(item, conjuntoNombre, mes) {
     : (item.excluida ? 'No aplica este mes (bimestral)' : (item.totalSlots > 1 ? `${item.doneSlots}/${item.totalSlots} repeticiones` : ''));
 
   const puntajeHtml = item.manual
-    ? `<input class="form-input eval-item-manual" style="width:50px;padding:3px 5px;font-size:10px;text-align:center" data-tarea="${item.tarea}" value="${item.ganado}" min="0" max="${item.peso}" onblur="guardarItemManualEval('${conjuntoNombre}','${mes}',this)">`
+    ? `<input class="form-input eval-item-manual" style="width:50px;padding:3px 5px;font-size:10px;text-align:center" data-tarea="${item.tarea}" data-foco="item-${item.tarea}" value="${item.ganado}" min="0" max="${item.peso}" onblur="guardarItemManualEval('${conjuntoNombre}','${mes}',this)">`
     : `<span style="font-weight:700">${Math.round(item.ganado * 10) / 10}/${item.peso}</span>`;
 
   return `
@@ -287,14 +449,17 @@ function guardarItemManualEval(conjunto, mes, inputEl) {
   const peso = parseFloat(inputEl.max) || 999;
   const valor = Math.min(Math.max(parseFloat(inputEl.value) || 0, 0), peso);
   const manualData = ensureEvalManual(conjunto, mes);
+  inputEl.value = valor;
+  if (manualData.tareas[tarea] === valor) return;
   manualData.tareas[tarea] = valor;
   programarGuardadoEvalManual(conjunto, mes); // guardado individual: solo este conjunto/mes, ninguna otra evaluación se toca
-  renderEvaluacion();
+  refrescarEvaluacion();
 }
 
 function guardarAsistenciaEval(conjunto, mes, valor) {
   const manualData = ensureEvalManual(conjunto, mes);
+  if ((manualData.asistencia || '') === valor.trim()) return;
   manualData.asistencia = valor.trim();
   programarGuardadoEvalManual(conjunto, mes); // guardado individual: solo este conjunto/mes, ninguna otra evaluación se toca
-  renderEvaluacion();
+  refrescarEvaluacion();
 }

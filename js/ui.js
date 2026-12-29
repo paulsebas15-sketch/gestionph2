@@ -54,6 +54,11 @@ function cambiarPestana(pestana) {
 }
 
 // ─── TOAST ────────────────────────────────────────────────────
+// Texto escrito por personas → seguro para meter dentro del HTML
+function escHtml(texto) {
+  return String(texto ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
 function toast(mensaje, duracion = 3000) {
   let wrap = document.getElementById('toast-wrap');
   if (!wrap) {

@@ -40,7 +40,7 @@ function renderRecurrentes() {
   const avance = calcularAvanceRecurrente(conjunto, mes);
 
   cont.innerHTML = `
-    <div class="ibox">✅ <strong>${conjunto}</strong> · ${c && (DATA.conjuntos.def || []).includes(c) ? 'Definitivo' : 'Provisional'} · Delegado: ${c ? c.del : '–'} · ${mes} · Toca ℹ️ para descripción · 📷 requiere foto</div>
+    <div class="ibox">✅ <strong>${conjunto}</strong> · ${c && (DATA.conjuntos.def || []).includes(c) ? 'Definitivo' : 'Provisional'} · Delegado: ${c ? c.del : '–'} · ${mes} · Toca ℹ️ para descripción · 📷 requiere foto${tareas.some(t => soloAdminMarca(t, mes)) ? ' · 🔒 la marca un administrador' : ''}</div>
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <div class="card-title" style="margin:0">Avance ${mes} — ${avance.done} / ${avance.total} tareas</div>
@@ -93,7 +93,10 @@ function renderTareaRow(conjunto, mes, tarea) {
   const doneCount = slots.filter(s => s.done).length;
   const comentarios = ensureRecComs(conjunto, tarea._idx);
   const numComentarios = comentarios.length;
-  const hayFoto = tarea.foto && slots.some(s => s.hasFoto);
+  const fotosReq = fotosRequeridas(tarea, mes);
+  const soloAdmin = soloAdminMarca(tarea, mes);
+  const bloqueada = soloAdmin && !esStaff();
+  const hayFoto = slots.some(s => s.hasFoto); // aunque ya no pida foto, las que se subieron se pueden ver
 
   // Fechas compartidas (fechaVariable) se fijan una sola vez en Admin para todos los conjuntos.
   // Fechas "auto-calculadas" (Reunión de consejo y las 2 que dependen de ella) se sincronizan
@@ -113,13 +116,21 @@ function renderTareaRow(conjunto, mes, tarea) {
       : (tarea.bimestral ? 'Bimestral · Aplica este mes' : (veces > 1 ? `${veces} veces al mes${esSemanal ? ' (semanal)' : ''}` : 'Pendiente'));
   }
 
+  // Con varias fotos por casilla: cuántas van y cuál sigue (ej. "📷 1/2 · Falta: Soporte de pago")
+  if (fotosReq > 1) {
+    const pendiente = slots.find(s => fotosDeSlot(s) < fotosReq);
+    const llevan = fotosDeSlot(pendiente || slots[0]);
+    subtitulo += `<br>📷 ${Math.min(llevan, fotosReq)}/${fotosReq}${pendiente ? ` · Falta: ${escHtml(nombreFotoRequerida(tarea, llevan + 1) || `foto ${llevan + 1}`)}` : ''}`;
+  }
+  if (soloAdmin) subtitulo += '<br>🔒 La marca un administrador con el reporte del correo';
+
   const slotsHtml = slots.map((slot, s) => {
     const lbl = veces > 1 ? (esSemanal ? `S${s + 1}` : `${s + 1}`) : '';
     const fecha = slot.done && slot.ts ? slot.ts.split(' ')[0] : '';
     return `
       <div class="rec-slot-col">
         ${lbl ? `<div class="rec-slot-lbl">${lbl}</div>` : ''}
-        <div class="rec-slot ${slot.done ? 'done' : ''}" onclick="toggleRecurrente('${conjunto}','${mes}',${tarea._idx},${s})">${slot.done ? '✓' : ''}</div>
+        <div class="rec-slot ${slot.done ? 'done' : ''}"${bloqueada ? ` style="cursor:not-allowed${slot.done ? '' : ';opacity:.5'}"` : ''} onclick="toggleRecurrente('${conjunto}','${mes}',${tarea._idx},${s})">${slot.done ? '✓' : ''}</div>
         ${fecha ? `<div class="rec-slot-date">${fecha}</div>` : ''}
       </div>`;
   }).join('');
@@ -128,7 +139,7 @@ function renderTareaRow(conjunto, mes, tarea) {
     <div class="rec-row">
       <div class="rec-slots">${slotsHtml}</div>
       <div class="check-info">
-        <div class="check-n">${tarea.n}${tarea.foto ? ' 📷' : ''}</div>
+        <div class="check-n">${tarea.n}${fotosReq ? ' 📷' : ''}${soloAdmin ? ' 🔒' : ''}</div>
         <div class="check-sub">${subtitulo}</div>
       </div>
       ${veces > 1 ? `<div class="rec-count">${doneCount}/${veces}</div>` : ''}
@@ -136,7 +147,7 @@ function renderTareaRow(conjunto, mes, tarea) {
       <div class="check-actions">
         <button class="icon-btn" title="${tarea.desc || ''}" onclick="alert('${(tarea.desc || 'Sin descripción').replace(/'/g, "\\'")}')">ℹ️</button>
         <button class="icon-btn" onclick="abrirComentariosRecurrente('${conjunto}',${tarea._idx})">💬${numComentarios ? ` <span style="font-size:8px;background:var(--rj);color:white;border-radius:8px;padding:0 3px">${numComentarios}</span>` : ''}</button>
-        ${tarea.foto ? `<button class="icon-btn" title="Adjuntar foto" onclick="adjuntarFotoRecurrente('${conjunto}','${mes}',${tarea._idx})">📷</button>` : ''}
+        ${fotosReq ? `<button class="icon-btn" title="Adjuntar foto" onclick="adjuntarFotoRecurrente('${conjunto}','${mes}',${tarea._idx})">📷</button>` : ''}
         ${hayFoto ? `<button class="icon-btn" title="Ver foto" onclick="verFotoRecurrente('${conjunto}','${mes}',${tarea._idx})">👁️</button>` : ''}
       </div>
     </div>
@@ -146,8 +157,16 @@ function renderTareaRow(conjunto, mes, tarea) {
 function toggleRecurrente(conjunto, mes, tareaIdx, slotIdx = 0) {
   const slot = ensureEstadoSlot(conjunto, mes, tareaIdx, slotIdx);
   const tarea = DATA.tareasRec[tareaIdx];
-  if (!slot.done && tarea.foto && !slot.hasFoto) {
-    toast('Esta tarea requiere una foto antes de marcarla');
+  if (soloAdminMarca(tarea, mes) && !esStaff()) {
+    toast('🔒 Esta tarea la marca un administrador cuando revisa el correo con el reporte', 5000);
+    return;
+  }
+  const fotosReq = fotosRequeridas(tarea, mes);
+  if (!slot.done && fotosDeSlot(slot) < fotosReq) {
+    const falta = nombreFotoRequerida(tarea, fotosDeSlot(slot) + 1);
+    toast(fotosReq > 1
+      ? `Esta tarea requiere ${fotosReq} fotos antes de marcarla. Falta: ${falta || `foto ${fotosDeSlot(slot) + 1}`}`
+      : 'Esta tarea requiere una foto antes de marcarla', fotosReq > 1 ? 5000 : 3000);
     return;
   }
   if (slot.done) {
@@ -203,13 +222,16 @@ function claveFoto(conjunto, mes, tareaIdx, slotIdx) {
 function adjuntarFotoRecurrente(conjunto, mes, tareaIdx) {
   const tarea = DATA.tareasRec[tareaIdx];
   const veces = tarea.veces || 1;
-  // Elige el primer slot sin foto; si todos ya tienen, usa el último (permite reemplazar/agregar evidencia)
+  const fotosReq = fotosRequeridas(tarea, mes) || 1;
+  // Elige el primer slot al que le falten fotos; si todos están completos, usa el último (permite agregar evidencia)
   let slotIdx = 0;
   for (let s = 0; s < veces; s++) {
     const slot = ensureEstadoSlot(conjunto, mes, tareaIdx, s);
-    if (!slot.hasFoto) { slotIdx = s; break; }
+    if (fotosDeSlot(slot) < fotosReq) { slotIdx = s; break; }
     slotIdx = s;
   }
+  const queFoto = nombreFotoRequerida(tarea, fotosDeSlot(ensureEstadoSlot(conjunto, mes, tareaIdx, slotIdx)) + 1);
+  if (queFoto) toast(`📷 Elige la foto: ${queFoto}`, 5000);
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = 'image/*';
@@ -226,7 +248,8 @@ function adjuntarFotoRecurrente(conjunto, mes, tareaIdx) {
       if (!fotoCount) return;
       slot.hasFoto = true;
       slot.fotoCount = fotoCount;
-      toast('📷 Foto subida');
+      const siguiente = fotosDeSlot(slot) < fotosReq ? (nombreFotoRequerida(tarea, fotosDeSlot(slot) + 1) || 'otra foto') : '';
+      toast(siguiente ? `📷 Foto subida. Falta: ${siguiente}` : '📷 Foto subida', siguiente ? 5000 : 3000);
       programarGuardadoEstadoSlot(conjunto, mes, tareaIdx, slotIdx); // guardado individual: solo esta casilla, ninguna otra se toca
       renderRecurrentes();
     });
@@ -339,9 +362,16 @@ async function verFotoRecurrente(conjunto, mes, tareaIdx) {
     ? fotos.map(f => `
         <div style="margin-bottom:12px">
           <img src="${f.src}" style="width:100%;border-radius:8px;border:1px solid var(--brd)">
-          <div style="font-size:9px;color:var(--txs);margin-top:4px">${f.nombre} · ${f.ts}${(tarea.veces || 1) > 1 ? ` · Repetición ${f.slot}` : ''}${f.data ? ' · ⏳ subiendo…' : ''}</div>
+          <div style="font-size:9px;color:var(--txs);margin-top:4px">${rotuloFoto(tarea, mes, f.nombre)} · ${f.ts}${(tarea.veces || 1) > 1 ? ` · Repetición ${f.slot}` : ''}${f.data ? ' · ⏳ subiendo…' : ''}</div>
         </div>`).join('')
     : `<div style="font-size:11px;color:var(--txs);text-align:center;padding:16px">Sin fotos para esta tarea.${tieneMarcaFoto ? '<br><br>⚠️ La casilla figura con foto, pero la imagen no está en el servidor — la subida no se completó. Hay que volver a adjuntarla con 📷.' : ''}</div>`;
+}
+
+// "Soporte de pago" en vez del nombre del archivo, cuando la tarea pide fotos con nombre
+function rotuloFoto(tarea, mes, archivo) {
+  const m = /_(\d+)\.jpg$/.exec(archivo || '');
+  const nombre = m && reglasNuevasActivas(mes) ? nombreFotoRequerida(tarea, parseInt(m[1], 10)) : '';
+  return nombre ? `<strong>${escHtml(nombre)}</strong>` : archivo;
 }
 
 function abrirComentariosRecurrente(conjunto, tareaIdx) {

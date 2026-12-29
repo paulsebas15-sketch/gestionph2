@@ -23,6 +23,7 @@ const DATA = {
 let ESTADO = {};       // ESTADO[conjunto][mes][tareaIdx][slotIdx] = { done, ts, tsManual, foto, undoneAt }
 let REC_COMS = {};     // REC_COMS[conjunto][tareaIdx] = [comentarios...]
 let EVAL_MANUAL = {};  // EVAL_MANUAL[conjunto][mes] = { tareas, cartera, asistencia }
+let EVAL_CIERRE = {};  // EVAL_CIERRE[conjunto][mes] = { obs: {ítem: texto}, valor } — solo Staff lo recibe (RLS)
 // FECHAS_LIMITE_REC[conjunto][mes][tareaIdx] = "DD/MM" — fecha real por conjunto (usada solo
 // por "Reunión de consejo de adm.", sincronizada automáticamente desde Calendario, ya que esa
 // sí varía de un conjunto a otro).
@@ -205,6 +206,35 @@ function tareaRecActiva(tarea, mes) {
   return true;
 }
 
+// ─── REGLAS DESDE ENERO 2027 (fotos, "solo admin" y cierre de evaluación) ───
+// Todo lo anterior a este mes se queda con las reglas con que se trabajó (decisión del usuario).
+const ANIO_REGLAS_NUEVAS = 2027;
+
+function reglasNuevasActivas(mes) {
+  return anioDeMes(mes) >= ANIO_REGLAS_NUEVAS;
+}
+
+// Cuántas fotos exige cada casilla de una tarea en un mes. Antes de enero 2027 manda la columna
+// vieja "foto"; desde enero, "fotosReq" (se configura en Admin).
+function fotosRequeridas(tarea, mes) {
+  if (!reglasNuevasActivas(mes) || tarea.fotosReq === undefined) return tarea.foto ? 1 : 0;
+  return tarea.fotosReq || 0;
+}
+
+// Fotos que ya tiene una casilla (las viejas pueden traer hasFoto sin contador)
+function fotosDeSlot(slot) {
+  return Math.max(slot.fotoCount || 0, slot.hasFoto ? 1 : 0);
+}
+
+// Nombre de la foto n (1, 2…) si en Admin se definió, ej. "Soporte de pago"
+function nombreFotoRequerida(tarea, n) {
+  return ((tarea.fotosDetalle || '').split(',')[n - 1] || '').trim();
+}
+
+function soloAdminMarca(tarea, mes) {
+  return reglasNuevasActivas(mes) && !!tarea.soloAdmin;
+}
+
 // Tareas recurrentes aplicables a un conjunto (por tipo def/pro) y mes (por regla bimestral)
 function tareasRecPara(conjuntoNombre, mes) {
   const c = conjuntoPorNombre(conjuntoNombre);
@@ -284,6 +314,7 @@ function buildSnapshot() {
     tareasArchivo: DATA.tareasArchivo,
     tareasAV: DATA.tareasAV,
     evalManual: EVAL_MANUAL,
+    evalCierre: EVAL_CIERRE,
     fechasLimiteRec: FECHAS_LIMITE_REC,
     fechasLimiteRecGlobal: FECHAS_LIMITE_REC_GLOBAL,
     eventosCalendario: DATA.eventosCalendario,
@@ -312,6 +343,7 @@ function aplicarSnapshotDirecto(snap) {
   DATA.vacaciones = snap.vacaciones || [];
   REC_COMS = snap.recComs || {};
   EVAL_MANUAL = snap.evalManual || {};
+  if (snap.evalCierre) EVAL_CIERRE = snap.evalCierre; // backups viejos no lo traen: se deja el actual
   FECHAS_LIMITE_REC = snap.fechasLimiteRec || {};
   FECHAS_LIMITE_REC_GLOBAL = snap.fechasLimiteRecGlobal || {};
   // ESTADO deliberadamente NO se restaura desde backup (regla 6.4.4) — se mantiene el ESTADO actual
