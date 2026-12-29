@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GestiónPH v2.0 — A&V Victoria Pineda</title>
-<link rel="stylesheet" href="css/estilos.css?v=20261228d">
+<link rel="stylesheet" href="css/estilos.css?v=20261229a">
 <!-- Supabase (datos + fotos) -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <!-- jsPDF para informes -->
@@ -348,8 +348,24 @@
         <label class="form-label">Cuándo</label>
         <input class="form-input" id="rec-cuando" placeholder="Ej: Primera semana del mes">
       </div>
-      <div class="form-group" style="display:flex;gap:16px">
-        <label style="font-size:10px;display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="rec-foto"> 📷 Requiere foto</label>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">📷 Fotos para marcarla</label>
+          <select class="form-input" id="rec-fotos">
+            <option value="0">No pide foto</option>
+            <option value="1">1 foto</option>
+            <option value="2">2 fotos</option>
+            <option value="3">3 fotos</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Qué debe mostrar cada foto</label>
+          <input class="form-input" id="rec-fotos-detalle" placeholder="Separado por comas">
+        </div>
+      </div>
+      <div style="font-size:9px;color:var(--txs);margin-bottom:8px">Fotos y "solo admin" aplican desde enero 2027.</div>
+      <div class="form-group" style="display:flex;gap:16px;flex-wrap:wrap">
+        <label style="font-size:10px;display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="rec-solo-admin"> 🔒 Solo la marca un admin</label>
         <label style="font-size:10px;display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="rec-fecha-variable"> 📅 Fecha variable cada mes</label>
         <label style="font-size:10px;display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="rec-fecha-individual"> 📍 Fecha individual por conjunto</label>
       </div>
@@ -661,24 +677,24 @@
      GitHub, cambiá esta fecha (una sola vez, se puede reemplazar en todos con buscar/reemplazar)
      para forzar que el navegador de TODOS —Staff y delegados— baje la versión nueva, sin que
      nadie tenga que limpiar caché manualmente nunca más. -->
-<script src="js/config.js?v=20261228d"></script>
-<script src="js/datos.js?v=20261228d"></script>
-<script src="js/supabase.js?v=20261228d"></script>
-<script src="js/auth.js?v=20261228d"></script>
-<script src="js/ui.js?v=20261228d"></script>
-<script src="js/calendario.js?v=20261228d"></script>
-<script src="js/horarios.js?v=20261228d"></script>
-<script src="js/recurrentes.js?v=20261228d"></script>
-<script src="js/dashboard.js?v=20261228d"></script>
-<script src="js/eventuales.js?v=20261228d"></script>
-<script src="js/aprobaciones.js?v=20261228d"></script>
-<script src="js/validaciones.js?v=20261228d"></script>
-<script src="js/evaluacion.js?v=20261228d"></script>
-<script src="js/rendimiento.js?v=20261228d"></script>
-<script src="js/informes.js?v=20261228d"></script>
-<script src="js/analitica.js?v=20261228d"></script>
-<script src="js/tareasAV.js?v=20261228d"></script>
-<script src="js/admin.js?v=20261228d"></script>
-<script src="js/main.js?v=20261228d"></script>
+<script src="js/config.js?v=20261229a"></script>
+<script src="js/datos.js?v=20261229a"></script>
+<script src="js/supabase.js?v=20261229a"></script>
+<script src="js/auth.js?v=20261229a"></script>
+<script src="js/ui.js?v=20261229a"></script>
+<script src="js/calendario.js?v=20261229a"></script>
+<script src="js/horarios.js?v=20261229a"></script>
+<script src="js/recurrentes.js?v=20261229a"></script>
+<script src="js/dashboard.js?v=20261229a"></script>
+<script src="js/eventuales.js?v=20261229a"></script>
+<script src="js/aprobaciones.js?v=20261229a"></script>
+<script src="js/validaciones.js?v=20261229a"></script>
+<script src="js/evaluacion.js?v=20261229a"></script>
+<script src="js/rendimiento.js?v=20261229a"></script>
+<script src="js/informes.js?v=20261229a"></script>
+<script src="js/analitica.js?v=20261229a"></script>
+<script src="js/tareasAV.js?v=20261229a"></script>
+<script src="js/admin.js?v=20261229a"></script>
+<script src="js/main.js?v=20261229a"></script>
 </body>
 </html>

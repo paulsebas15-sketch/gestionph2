@@ -26,15 +26,18 @@ Cada tabla tiene su propia función de guardado individual en `js/supabase.js` (
 2. Espera un debounce corto (`SAVE_DELAY`, 600ms) — para que varias ediciones seguidas a LA MISMA fila no disparen guardados sueltos.
 3. Hace `upsert`/`insert`/`delete`/`update` puntual contra Supabase — nunca reenvía ni toca ninguna otra fila de la tabla.
 
-Las tablas cuyo id lo genera el cliente (`tareas_eventuales` con formato `T-XXX`, `tareas_av` con `AV-XXX`, `eventos_calendario` con `EV-XXX`) usan `upsert()` simple, sirve para crear y editar por igual. Las que dependen de un id autogenerado por Supabase (`usuarios`, `tareas_recurrentes_catalogo`) hacen `insert()` la primera vez y guardan el id real devuelto (`_supabaseId`) para que las próximas ediciones usen `update()`.
+**Referencias (desde 17 oct 2026, `supabase_ids_por_conjunto.sql`)**: las tareas eventuales nuevas usan el código de 3 letras del conjunto (`conjuntos.codigo`: MOK, CAM, MAR…) → `MOK-001`, y el número lo entrega la base (`nuevo_id_eventual(conjunto)`, contador por conjunto en `contador_ids`). Los eventos también (`nuevo_id_evento()` → `EV-XXX`). Las tareas viejas conservan `T-XXX`. Antes la app calculaba el número con solo lo visible y a **todos los delegados** les salía repetido con tareas de otros conjuntos → Supabase lo rechazaba y la tarea "desaparecía". Creación = `insert` (nunca sobrescribe); edición = `upsert`. `tareas_av` (`AV-XXX`) sigue calculándose en la app porque solo la usa Staff. Un conjunto nuevo necesita su código (Admin → Conjuntos) para poder crear tareas. Las que dependen de un id autogenerado por Supabase (`usuarios`, `tareas_recurrentes_catalogo`) hacen `insert()` la primera vez y guardan el id real devuelto (`_supabaseId`) para que las próximas ediciones usen `update()`.
 
 **Excepciones intencionales** (donde SÍ se toca "todo junto" a propósito, porque la acción en sí es reemplazar/borrar todo):
 - Restaurar backup (`restaurarBackupEnSupabase`) — el usuario ya confirmó que quiere reemplazar todos los datos.
 - Vaciar archivo interno (`vaciarArchivoEnSupabase`) — borrado total intencional, tras confirmar que ya se descargó el PDF de respaldo.
 
-### Auth por cédula
+### Auth por cédula + clave (desde oct 2026 — `supabase_login_clave.sql`)
 
-Cada usuario = 1 cuenta de Supabase Auth con correo `{cedula}@usuarios-gestionph.com` y clave derivada (`gph_{cedula}_2026`). "Confirm email" desactivado en Supabase. El trigger `vincular_usuario_auth()` (ver `supabase_trigger_vincular_auth.sql`) vincula `usuarios.auth_id` automáticamente cada vez que se crea una cuenta de Auth nueva — reemplaza el paso manual que existía antes.
+Cada usuario = 1 cuenta de Supabase Auth con correo `{cedula}@usuarios-gestionph.com`. **La clave es la que cada persona crea con un PIN temporal**: Staff genera el PIN en Admin → Usuarios → 🔑 Generar PIN (RPC `generar_pin`, 6 dígitos, vence 72 h, máx. 5 intentos, tabla `usuarios_pin` sin políticas RLS) → la persona entra en "Crea tu clave" con cédula + PIN → RPC `canjear_pin` fija esa clave como la real de Supabase Auth, cierra sesiones abiertas y enlaza `auth_id`. Olvidó la clave = nuevo PIN. Columna `usuarios.clave_configurada` (solo informativa en Admin). "Confirm email" sigue desactivado y el registro de cuentas (signUp) debe seguir habilitado: un usuario nuevo crea su cuenta en el primer canje.
+- `usuarios` ya **no se puede leer sin sesión** (antes exponía todas las cédulas). La app no carga nada hasta autenticar; al recargar retoma la sesión guardada de Supabase (`SB.auth.getSession()`).
+- El trigger `vincular_usuario_auth()` se **eliminó**: el enlace cuenta↔usuario solo lo hace `canjear_pin`.
+- **Por qué:** la clave antes era `gph_{cedula}_2026`, fórmula visible en el código público. El 13 oct 2026 alguien entró como Staff, borró 10 usuarios y "eliminó" los 12 conjuntos; se restauró desde el backup del 6 oct + `deleted = false`. Desde el 14 oct hay bitácora `usuarios_bitacora` (quién/cuándo/IP/navegador) y bloqueos en BD (`supabase_bitacora_protecciones.sql`).
 
 ### Fotos (Supabase Storage)
 
@@ -122,10 +125,16 @@ Desde el 26 de julio de 2026, la interfaz muestra **"Provisional"** en vez de "P
 2. Recurrentes: desmarcar pide confirmación.
 3. Multi-conjunto: al crear tarea eventual, si el header tiene un conjunto específico elegido, solo ese queda pre-marcado.
 4. Eventuales: comentario obligatorio al cambiar de estado (delegado). Aprobar/Validar (staff) NO piden comentario. Devolver SÍ pide motivo.
+4b. **Tipos sin plazo (28 dic 2026)**: las eventuales de proyecto, asamblea/presupuesto y sugerencia (`esTipoSinPlazo()` en `config.js`, compara por inicio del texto para cubrir variantes viejas) no muestran prioridad ni vencimiento, nunca salen como vencidas y no cuentan en Evaluación, ranking de Analítica ni Rendimiento. Los valores viejos siguen guardados, solo se ignoran. Las nuevas se guardan con `prioridad`/`vence` en null.
+4c. **Cambio de año (28 dic 2026)**: un mes se identifica en TODA la app con una clave mes+año (`claveMes()` en `config.js`): `Diciembre` = 2026 (primer año, guardado sin año) y `Enero 2027` de ahí en adelante. Es el valor del selector, de la columna `mes` en Supabase (`recurrentes_estado`, `evaluacion_manual`, `fechas_limite`, `fechas_limite_global`) y de la carpeta de fotos. Cada año empieza limpio solo. Para comparar una fecha con un mes usar `claveMesDeFecha()`/`mesDeFechaIso()`, nunca `MESES[...]` directo. `vence` de eventuales y Tareas A&V se guarda `DD/MM/AAAA`; en las viejas (`DD/MM`) el año se deduce de `creadoEn` (`fechaVenceTarea()`). `semaforo()` recibe un Date.
+4d. **Conjuntos (dic 2026)**: al crear/editar, la asignación en `delegado_conjuntos` espera a que el conjunto quede guardado (`guardarConjuntoEnSupabase()` retorna true/false) — antes iban a la vez y podía rechazarse (caso Eje real). Los horarios de un conjunto eliminado se ocultan solos (`horarioVigente()` en `datos.js`) y vuelven si se recupera. Moka fue eliminado a propósito por Paul.
 5. Evaluación: Definitivos = 34 pts, Provisional = 35 pts (verificado que la suma sigue cuadrando). Autoguardan al salir del campo.
-6. Fotos: comprimidas, subidas a Supabase Storage, visor con URL firmada. Purga por mes disponible en Admin (descarga PDF con las fotos incrustadas antes de borrar).
+6. Fotos: comprimidas, subidas a Supabase Storage, visor con URL firmada. Desde el 1 oct 2026 (`supabase_fotos_fix.sql`): la casilla solo queda con `hasFoto` si Supabase confirma la subida (antes se marcaba de inmediato y una subida fallida dejaba 📷 sin imagen); se sube sin `upsert` (exigía política UPDATE que no existía); la carpeta del conjunto va sin tildes/ñ (`carpetaFotosConjunto()` ↔ SQL `carpeta_conjunto()`/`conjunto_de_carpeta()`), porque Storage rechaza esos caracteres. Purga por mes disponible en Admin (descarga PDF con las fotos incrustadas antes de borrar).
 7. Conjuntos: soft-delete. Renombrar ya no genera filas huérfanas (`ON UPDATE CASCADE`).
-8. Usuarios: "eliminar" desactiva.
+8. Usuarios: "eliminar" desactiva. Desde el 29 sep 2026, un inactivo ya no aparece en calendario, selects de delegado, sábados masivos, medio tiempo ni rendimiento (helper `delegadosActivos()` en `datos.js`); su historial se conserva. Una vez inactivo, el modal muestra **🗑 Borrar definitivamente** (`borrarUsuarioDefinitivo()` en `admin.js`): borra la fila en Supabase (cascade a `delegado_conjuntos`), bloquea si aún es delegado de algún conjunto, y pregunta aparte si borrar las filas de horario que le queden. Corre los `idx` de `DATA.cedulas` tras sacarlo del arreglo.
+8a. **Incidente 6 oct 2026**: 6 usuarios (los 3 Staff + Camila, Ángel, Marutzy) quedaron con `activo=false` en Supabase, nadie de Staff podía entrar; se reactivaron con `update usuarios set activo = true where nombre in (...)` en el SQL Editor. Causa no identificada. Desde entonces: nadie puede desactivarse a sí mismo, desactivar un Staff exige escribir su nombre (`puedeDesactivarUsuario()`), `usuarios` se carga con `.order('nombre')` y la sesión re-sincroniza su `idx` por cédula tras autenticar.
+8b. Cambiar el delegado de un conjunto ofrece pasar sus filas de `horarios_delegados` al nuevo (`reasignarHorariosDeConjunto()`). La vista semanal "Todos" arma sus filas con esos horarios, no con `c.del` — por eso antes el reemplazado seguía saliendo y el nuevo no tenía turnos. Volver a guardar un conjunto corrige un reemplazo viejo.
+8c. **Staff + delegado**: casilla "También es delegado" en el modal de usuario (solo rol Staff), columna `usuarios.tambien_delegado` (`supabase_tambien_delegado.sql`). `esDelegadoOperativo(u)` = rol delegado o esa casilla — cuenta como delegado en calendario, horarios, sábados, vacaciones, medio tiempo y rendimiento, sin perder permisos de Staff.
 9. Calendario: al crear/editar "Reunión de consejo" para un conjunto Definitivos, se recalculan automáticamente "Envío informe gestión" y "Envío acta".
 10. Colores de estado: Finalizado=verde, Aprobado=verde bosque oscuro, En proceso=ámbar, Pausado=café/tostado, Suspendido=rojo.
 11. Eliminar un evento de calendario ahora sí funciona de verdad (antes le faltaba la política RLS de `delete`, nunca borraba nada en Supabase).
@@ -141,9 +150,9 @@ Se hizo una revisión completa de los 18 archivos `.js` + `index.html`, con prue
 2. Considerar borrado/archivado automático de tareas Aprobadas (hoy es manual desde Admin).
 3. Revisar visualmente la plantilla de evaluación Provisional con un caso real adicional (pendiente desde hace tiempo, nunca bloqueante).
 4. ~50 casillas con `hasFoto:true` sin imagen real recuperable (ver sección Fotos arriba) — aceptado como pérdida, salvo que aparezca otra fuente.
-5. **Login con clave real por usuario (diseñado, no implementado — ver detalle abajo).**
+5. ~~Login con clave real por usuario~~ — **implementado en oct 2026 con otro diseño** (PIN temporal + clave real de Supabase Auth, ver sección "Auth por cédula + clave"). El diseño de abajo quedó **descartado**: dejaba intacta la clave derivada de Supabase, así que no cerraba el hueco.
 
-### 5. Login con clave real — diseño acordado, pendiente de construir
+### 5. (DESCARTADO) Login con clave real — diseño anterior
 
 **Problema que resuelve**: hoy el login es SOLO con número de cédula (sin clave real — por detrás la app usa una clave derivada automática e invisible, `gph_{cedula}_2026`, para autenticar contra Supabase). Cualquiera que conozca la cédula de otra persona (ej. de alguien de Staff) puede entrar como esa persona y aprobar/validar tareas o modificar cosas en Admin que no le corresponden.
 
@@ -181,3 +190,13 @@ Repo: `https://github.com/paulsebas15-sketch/gestionph2` — **debe quedar SIEMP
 ⚠️ **Incidente del 26 julio 2026 — no volver a intentar poner el repo en privado**: se probó cambiarlo a privado por seguridad, pero GitHub Pages **se desactiva por completo** en el plan Free cuando un repo es privado (no es un asunto de permisos, deja de servir la página, error 404 para todo el mundo). Esto tumbó la app en producción para todos los delegados durante el cambio. Se revirtió a público de inmediato y se tuvo que reconfigurar manualmente el origen de Pages (rama `main`, carpeta raíz) porque esa configuración se pierde al desactivarse. **Si en el futuro se quiere privacidad real, las opciones son**: mudar el hosting a Netlify/Vercel (gratis, si soportan repo privado conectado), o pagar GitHub Pro (~$4 USD/mes, sí permite Pages con repo privado). No cambiar la visibilidad del repo sin hacer esto primero.
 
 **Importante**: cuando se borra un archivo localmente (ej. `js/firebase.js`), GitHub no lo borra solo al subir la carpeta — hay que borrarlo manualmente también ahí.
+
+## Reglas nuevas desde ENERO 2027 (29 dic 2026)
+
+Decisión del usuario: todo lo de diciembre 2026 hacia atrás queda con las reglas viejas. El corte es `reglasNuevasActivas(mes)` en `js/datos.js`.
+- **Fotos**: `fotos_req` (0-3) y `fotos_detalle` (nombres separados por coma) en el catálogo; retefuente y reteica piden 2 ("Envío de la factura, Soporte de pago"). La columna vieja `foto` NO se edita más: es la regla de los meses de 2026.
+- **`solo_admin`**: "Recorrido de inspección" solo la marca Staff (el control está en la app, no en RLS).
+- **Evaluación**: observación obligatoria por ítem bajo el puntaje, valor a cancelar escrito a mano y PDF. Se guarda en `evaluacion_cierre` (RLS solo Staff, los delegados no ven valores).
+- SQL: `supabase_recurrentes_evaluacion_2027.sql` (correr antes de subir los archivos).
+
+Prototipo de Provisionales (`../Prototipo_Provisionales`, en pausa): confirmado que la póliza se actualiza por TODA la torre, no por piso, y que los pasos de las calles de casas están bien. El cambio de la póliza aún no se ha hecho en el prototipo.
