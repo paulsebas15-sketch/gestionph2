@@ -247,7 +247,7 @@ async function cargarTodoDesdeSupabase() {
   const evalCierre = {};
   (cierreRes.data || []).forEach(r => {
     evalCierre[r.conjunto] = evalCierre[r.conjunto] || {};
-    evalCierre[r.conjunto][r.mes] = { obs: r.observaciones || {}, valor: r.valor === null ? null : Number(r.valor) };
+    evalCierre[r.conjunto][r.mes] = { obs: r.observaciones || {}, valor: r.valor === null ? null : Number(r.valor), imgs: r.imagenes || [] };
   });
 
   const fechasLimiteRec = {};
@@ -715,7 +715,7 @@ let _evalCierreTimers = {};
 function filaEvalCierre(conjunto, mes, cierre) {
   const usuario = usuarioActual();
   return {
-    conjunto, mes, observaciones: cierre.obs || {}, valor: cierre.valor ?? null,
+    conjunto, mes, observaciones: cierre.obs || {}, valor: cierre.valor ?? null, imagenes: cierre.imgs || [],
     actualizado_por: usuario ? usuario.n : null, actualizado_en: new Date().toISOString()
   };
 }
@@ -728,7 +728,7 @@ async function guardarEvalCierreEnSupabase(conjunto, mes) {
   if (error) {
     console.error('Error guardando cierre de evaluación en Supabase:', error.message);
     actualizarIndicadorSync('offline');
-    toast('⚠️ No se guardaron las observaciones o el valor de la evaluación. Revisa tu conexión.', 6000);
+    toast('⚠️ No se guardaron las observaciones, imágenes o valor de la evaluación. Revisa tu conexión.', 6000);
     return;
   }
   actualizarIndicadorSync('synced');

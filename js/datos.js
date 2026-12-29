@@ -214,6 +214,14 @@ function reglasNuevasActivas(mes) {
   return anioDeMes(mes) >= ANIO_REGLAS_NUEVAS;
 }
 
+// Evaluaciones anteriores a enero 2027 que también usan el formato nuevo (observaciones,
+// imágenes, valor y descarga). Solo la evaluación: las fotos de Recurrentes no cambian.
+const EVAL_FORMATO_NUEVO_ANTES = [{ conjunto: 'Camelias', mes: 'Diciembre' }];
+
+function formatoEvalNuevo(conjunto, mes) {
+  return reglasNuevasActivas(mes) || EVAL_FORMATO_NUEVO_ANTES.some(e => e.conjunto === conjunto && e.mes === mes);
+}
+
 // Cuántas fotos exige cada casilla de una tarea en un mes. Antes de enero 2027 manda la columna
 // vieja "foto"; desde enero, "fotosReq" (se configura en Admin).
 function fotosRequeridas(tarea, mes) {

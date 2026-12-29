@@ -189,8 +189,9 @@ let EVAL_MARCAR_FALTANTES = null; // "conjunto|mes" tras intentar descargar con 
 
 function ensureEvalCierre(conjunto, mes) {
   EVAL_CIERRE[conjunto] = EVAL_CIERRE[conjunto] || {};
-  EVAL_CIERRE[conjunto][mes] = EVAL_CIERRE[conjunto][mes] || { obs: {}, valor: null };
-  return EVAL_CIERRE[conjunto][mes];
+  const cierre = EVAL_CIERRE[conjunto][mes] = EVAL_CIERRE[conjunto][mes] || { obs: {}, valor: null };
+  cierre.imgs = cierre.imgs || [];
+  return cierre;
 }
 
 function filasEvaluacion(res) {
@@ -206,13 +207,18 @@ function bajoLoEsperado(fila) {
 }
 
 function filaObservacionEval(fila, conjunto, mes) {
-  if (!reglasNuevasActivas(mes) || !bajoLoEsperado(fila)) return '';
+  if (!formatoEvalNuevo(conjunto, mes)) return '';
+  const imagenes = imagenesEvalHtml(conjunto, mes, fila.nombre);
+  // Si el ítem ya llegó al máximo no pide observación, pero sus imágenes se siguen viendo
+  if (!bajoLoEsperado(fila)) return imagenes ? `<tr><td colspan="4" style="padding-top:0">${imagenes}</td></tr>` : '';
   const texto = ensureEvalCierre(conjunto, mes).obs[fila.nombre] || '';
   const falta = EVAL_MARCAR_FALTANTES === `${conjunto}|${mes}` && !texto.trim();
   return `
     <tr>
       <td colspan="4" style="padding-top:0">
         <textarea class="form-input" rows="2" style="width:100%;font-size:10px;padding:5px 7px;resize:vertical${falta ? ';border-color:var(--rj)' : ''}" data-foco="obs-${escHtml(fila.nombre)}" data-item="${escHtml(fila.nombre)}" placeholder="Observación: por qué quedó por debajo de ${fila.peso} (obligatoria)" oninput="guardarObsEval('${conjunto}','${mes}',this)">${escHtml(texto)}</textarea>
+        ${botonImagenEval(conjunto, mes, fila.nombre, 'Agregar imagen')}
+        ${imagenes}
       </td>
     </tr>`;
 }
@@ -221,6 +227,94 @@ function guardarObsEval(conjunto, mes, el) {
   ensureEvalCierre(conjunto, mes).obs[el.dataset.item] = el.value;
   if (el.value.trim()) el.style.borderColor = '';
   programarGuardadoEvalCierre(conjunto, mes); // guardado individual: solo este conjunto/mes
+}
+
+// ─── IMÁGENES DE LA EVALUACIÓN ───────────────────────────────
+// cierre.imgs = [{ ruta, item, desc, bytes }] — item '' = imagen general de la evaluación
+const CARPETA_FOTOS_EVAL = '_evaluaciones'; // no es un conjunto: por RLS solo Staff la ve
+const EVAL_IMG_URLS = {}; // ruta -> { url, hasta } (URLs firmadas ya pedidas)
+
+function botonImagenEval(conjunto, mes, item, texto) {
+  return `<button class="btn btn-g btn-sm" style="margin-top:4px;font-size:9px" data-item="${escHtml(item)}" onclick="agregarImagenesEval('${conjunto}','${mes}',this.dataset.item)">📷 ${texto}</button>`;
+}
+
+function imagenesEvalHtml(conjunto, mes, item) {
+  const propias = ensureEvalCierre(conjunto, mes).imgs.filter(i => i.item === item);
+  if (!propias.length) return '';
+  return `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">${propias.map(i => `
+    <div style="width:170px;border:1px solid var(--brd);border-radius:8px;padding:6px">
+      <img data-ruta="${escHtml(i.ruta)}" alt="Cargando imagen…" style="width:100%;height:100px;object-fit:contain;border-radius:5px;background:var(--b);font-size:9px">
+      <textarea class="form-input" rows="2" style="width:100%;font-size:9px;padding:4px 6px;margin-top:4px;resize:vertical" data-foco="img-${escHtml(i.ruta)}" data-ruta-desc="${escHtml(i.ruta)}" placeholder="Descripción de la imagen" oninput="guardarDescImagenEval('${conjunto}','${mes}',this)">${escHtml(i.desc)}</textarea>
+      <button class="btn btn-sm" style="font-size:9px;padding:2px 6px;background:#fce8e6;color:var(--rj)" data-ruta-quitar="${escHtml(i.ruta)}" onclick="quitarImagenEval('${conjunto}','${mes}',this.dataset.rutaQuitar)">🗑 Quitar</button>
+    </div>`).join('')}</div>`;
+}
+
+async function urlImagenEval(ruta) {
+  const guardada = EVAL_IMG_URLS[ruta];
+  if (guardada && guardada.hasta > Date.now()) return guardada.url;
+  const { data, error } = await SB.storage.from(SUPABASE_FOTOS_BUCKET).createSignedUrl(ruta, 3600);
+  if (error || !data) { console.error('No se pudo abrir la imagen de la evaluación:', error && error.message); return null; }
+  EVAL_IMG_URLS[ruta] = { url: data.signedUrl, hasta: Date.now() + 50 * 60 * 1000 };
+  return data.signedUrl;
+}
+
+function pintarImagenesEval() {
+  document.querySelectorAll('#content-evaluacion img[data-ruta]').forEach(async img => {
+    const url = await urlImagenEval(img.dataset.ruta);
+    if (url) img.src = url; else img.alt = 'No se pudo cargar la imagen';
+  });
+}
+
+function agregarImagenesEval(conjunto, mes, item) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.multiple = true;
+  input.onchange = async () => {
+    const archivos = [...input.files];
+    if (!archivos.length) return;
+    toast(archivos.length > 1 ? `⏳ Subiendo ${archivos.length} imágenes…` : '⏳ Subiendo imagen…');
+    let subidas = 0;
+    for (const archivo of archivos) {
+      const blob = await comprimirImagen(archivo);
+      const unico = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const ruta = `${CARPETA_FOTOS_EVAL}/${carpetaFotosConjunto(conjunto)}/${mes}/${unico}.jpg`;
+      const { error } = await SB.storage.from(SUPABASE_FOTOS_BUCKET).upload(ruta, blob, { contentType: blob.type || 'image/jpeg', upsert: false });
+      if (error) {
+        console.error('Error subiendo imagen de evaluación:', error.message);
+        toast(`⚠️ Una imagen NO se subió (${error.message || 'error desconocido'}). Intenta de nuevo.`, 8000);
+        continue;
+      }
+      // Solo se registra cuando Supabase confirma la subida
+      ensureEvalCierre(conjunto, mes).imgs.push({ ruta, item, desc: '', bytes: blob.size });
+      programarGuardadoEvalCierre(conjunto, mes);
+      SB.rpc('ajustar_contador', { p_clave: 'fotos_bytes', p_delta: blob.size }).then(cargarContadorFotos);
+      subidas++;
+    }
+    if (!subidas) return;
+    toast(subidas > 1 ? `📷 ${subidas} imágenes agregadas. Escribe su descripción.` : '📷 Imagen agregada. Escribe su descripción.', 4000);
+    refrescarEvaluacion();
+  };
+  input.click();
+}
+
+function guardarDescImagenEval(conjunto, mes, el) {
+  const img = ensureEvalCierre(conjunto, mes).imgs.find(i => i.ruta === el.dataset.rutaDesc);
+  if (!img) return;
+  img.desc = el.value;
+  programarGuardadoEvalCierre(conjunto, mes);
+}
+
+async function quitarImagenEval(conjunto, mes, ruta) {
+  if (!confirm('¿Quitar esta imagen de la evaluación? Se borra definitivamente.')) return;
+  const cierre = ensureEvalCierre(conjunto, mes);
+  const img = cierre.imgs.find(i => i.ruta === ruta);
+  const { error } = await SB.storage.from(SUPABASE_FOTOS_BUCKET).remove([ruta]);
+  if (error) { toast('⚠️ No se pudo quitar la imagen. Intenta de nuevo.', 5000); return; }
+  cierre.imgs = cierre.imgs.filter(i => i.ruta !== ruta);
+  programarGuardadoEvalCierre(conjunto, mes);
+  if (img && img.bytes) SB.rpc('ajustar_contador', { p_clave: 'fotos_bytes', p_delta: -img.bytes }).then(cargarContadorFotos);
+  refrescarEvaluacion();
 }
 
 function pesosCol(valor) {
@@ -235,15 +329,22 @@ function guardarValorEval(conjunto, mes, el) {
 }
 
 function renderCierreEval(conjunto, mes) {
-  if (!reglasNuevasActivas(mes)) return '';
+  if (!formatoEvalNuevo(conjunto, mes)) return '';
   const { valor } = ensureEvalCierre(conjunto, mes);
   const falta = EVAL_MARCAR_FALTANTES === `${conjunto}|${mes}` && valor === null;
   return `
+    <div style="margin-top:10px">
+      ${botonImagenEval(conjunto, mes, '', 'Agregar imagen general')}
+      ${imagenesEvalHtml(conjunto, mes, '')}
+    </div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
       <label style="font-size:11px;font-weight:700;display:flex;align-items:center;gap:8px">Valor a cancelar
         <input class="form-input" inputmode="numeric" style="width:140px;padding:5px 8px;font-size:12px;text-align:right${falta ? ';border-color:var(--rj)' : ''}" data-foco="valor" placeholder="$ 0" value="${pesosCol(valor)}" oninput="guardarValorEval('${conjunto}','${mes}',this)" onblur="this.value=pesosCol(ensureEvalCierre('${conjunto}','${mes}').valor)">
       </label>
-      <button class="btn btn-v" onclick="descargarEvaluacionPDF('${conjunto}','${mes}')">📥 Descargar evaluación</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-g" onclick="descargarEvaluacionPDF('${conjunto}','${mes}',true)">👁️ Ver borrador</button>
+        <button class="btn btn-v" onclick="descargarEvaluacionPDF('${conjunto}','${mes}')">📥 Descargar evaluación</button>
+      </div>
     </div>`;
 }
 
@@ -272,13 +373,92 @@ function textoPDF(texto) {
     .replace(/[^\n\x20-\x7E\u00A0-\u00FF]/g, '').trim();
 }
 
-function descargarEvaluacionPDF(conjunto, mes) {
+// Imágenes al final del PDF, en dos columnas, con su ítem y su descripción. Retorna { fallas, y }.
+async function agregarImagenesEvalPDF(doc, y, filas, imgs) {
+  const orden = [...filas.map(f => f.nombre), ''];
+  const lista = [...imgs].sort((a, b) => orden.indexOf(a.item) - orden.indexOf(b.item));
+  const datos = await Promise.all(lista.map(async i => {
+    const url = await urlImagenEval(i.ruta);
+    return url ? urlADataURL(url) : null;
+  }));
+  const ANCHO = 87, ALTO = 65, abajo = doc.internal.pageSize.height - 18;
+  let fallas = 0;
+  let titulo = true;
+  for (let n = 0; n < lista.length; n += 2) {
+    const par = [n, n + 1].filter(k => k < lista.length).map(k => {
+      let w = 0, h = 8;
+      let tipo = null;
+      if (datos[k]) {
+        try {
+          const p = doc.getImageProperties(datos[k]);
+          const escala = Math.min(ANCHO / p.width, ALTO / p.height);
+          w = p.width * escala; h = p.height * escala; tipo = p.fileType;
+        } catch (e) { console.error('Imagen no compatible con el PDF', e); }
+      }
+      if (!tipo) fallas++;
+      doc.setFontSize(9);
+      doc.setFont(undefined, 'bold');
+      const rotulo = doc.splitTextToSize(textoPDF(lista[k].item) || 'General', ANCHO);
+      doc.setFont(undefined, 'normal');
+      const desc = lista[k].desc.trim() ? doc.splitTextToSize(textoPDF(lista[k].desc), ANCHO) : [];
+      return { dato: datos[k], tipo, w, h, rotulo, desc };
+    });
+    const altoImg = Math.max(...par.map(p => p.h));
+    const altoFila = altoImg + 5 + Math.max(...par.map(p => (p.rotulo.length + p.desc.length) * 4)) + 6;
+    if (y + (titulo ? 8 : 0) + altoFila > abajo) { doc.addPage(); y = 20; }
+    if (titulo) {
+      doc.setFontSize(12);
+      doc.setTextColor(26, 58, 42);
+      doc.text('Imágenes de soporte', 14, y);
+      y += 6;
+      titulo = false;
+    }
+    par.forEach((p, col) => {
+      const x = 14 + col * (ANCHO + 8);
+      if (p.tipo) doc.addImage(p.dato, p.tipo, x, y, p.w, p.h);
+      doc.setFontSize(9);
+      doc.setTextColor(80, 80, 80);
+      if (!p.tipo) doc.text('(imagen no disponible)', x, y + 5);
+      const yt = y + altoImg + 5;
+      doc.setFont(undefined, 'bold');
+      doc.text(p.rotulo, x, yt);
+      doc.setFont(undefined, 'normal');
+      if (p.desc.length) doc.text(p.desc, x, yt + p.rotulo.length * 4);
+    });
+    y += altoFila;
+  }
+  return { fallas, y };
+}
+
+// Recibido del delegado, al final del documento: firma, nombre, conjunto y fecha se llenan a mano
+function agregarFirmaEvalPDF(doc, y, conjunto, delegado, periodo) {
+  const ALTO_BLOQUE = 52;
+  if (y + ALTO_BLOQUE > doc.internal.pageSize.height - 18) { doc.addPage(); y = 20; }
+  doc.setFontSize(10);
+  doc.setTextColor(80, 80, 80);
+  doc.text(textoPDF(`Certifico que recibí la evaluación de gestión de ${conjunto}, mes de ${periodo}.`), 14, y);
+  const yl = y + 28;
+  doc.setDrawColor(80, 80, 80);
+  doc.line(14, yl, 94, yl);
+  doc.line(120, yl, 180, yl);
+  doc.setTextColor(26, 58, 42);
+  doc.setFont(undefined, 'bold');
+  const nombre = doc.splitTextToSize(textoPDF(delegado) || 'Nombre:', 80);
+  doc.text(nombre, 14, yl + 5);
+  doc.setFont(undefined, 'normal');
+  doc.setTextColor(80, 80, 80);
+  doc.text(doc.splitTextToSize(textoPDF(`Delegado(a) de ${conjunto}`), 80), 14, yl + 5 + nombre.length * 5);
+  doc.text('Fecha de recibido', 120, yl + 5);
+}
+
+// borrador = true: descarga tal como va, sin exigir observaciones ni valor, y lo dice en el PDF
+async function descargarEvaluacionPDF(conjunto, mes, borrador = false) {
   if (typeof window.jspdf === 'undefined') { toast('Librería jsPDF no cargada'); return; }
   const res = calcularNotaEvaluacion(conjunto, mes);
   const filas = filasEvaluacion(res);
   const cierre = ensureEvalCierre(conjunto, mes);
   const sinObs = filas.filter(f => bajoLoEsperado(f) && !(cierre.obs[f.nombre] || '').trim());
-  if (sinObs.length || cierre.valor === null) {
+  if (!borrador && (sinObs.length || cierre.valor === null)) {
     EVAL_MARCAR_FALTANTES = `${conjunto}|${mes}`;
     renderEvaluacion();
     const faltan = [];
@@ -287,7 +467,8 @@ function descargarEvaluacionPDF(conjunto, mes) {
     toast(`Para descargar falta: ${faltan.join(' y ')}`, 6000);
     return;
   }
-  EVAL_MARCAR_FALTANTES = null;
+  if (!borrador) EVAL_MARCAR_FALTANTES = null;
+  if (cierre.imgs.length) toast('⏳ Preparando el PDF con las imágenes…');
 
   const c = conjuntoPorNombre(conjunto);
   const usuario = usuarioActual();
@@ -305,13 +486,18 @@ function descargarEvaluacionPDF(conjunto, mes) {
   doc.text(textoPDF(`Conjunto: ${conjunto} (${etiquetaTipo(tipoConjunto(conjunto))})`), 14, 27);
   doc.text(textoPDF(`Delegado: ${c ? c.del : ''}`), 14, 32);
   doc.text(`Mes: ${periodo}`, 14, 37);
+  if (borrador) {
+    doc.setFontSize(12);
+    doc.setTextColor(192, 57, 43);
+    doc.text('BORRADOR', 85, 20);
+  }
 
   doc.autoTable({
     startY: 43,
     head: [['Ítem', 'Esperado', 'Obtenido', 'Observación']],
     body: filas.map(f => [
       textoPDF(f.nombre), f.peso, f.excluida ? 'No aplica' : Math.round(f.ganado * 10) / 10,
-      bajoLoEsperado(f) ? textoPDF(cierre.obs[f.nombre]) : ''
+      bajoLoEsperado(f) ? (textoPDF(cierre.obs[f.nombre]) || (borrador ? '(pendiente)' : '')) : ''
     ]),
     styles: { fontSize: 8, valign: 'middle' },
     headStyles: { fillColor: [45, 90, 61] },
@@ -325,7 +511,11 @@ function descargarEvaluacionPDF(conjunto, mes) {
   doc.setTextColor(26, 58, 42);
   doc.text(`Resultado: ${res.ganadoTotal} de ${res.pesoTotal} puntos = ${res.nota}% (${clasificacionEval(res.nota).label})`, 14, y);
   doc.setFontSize(13);
-  doc.text(`Valor a cancelar: ${pesosCol(cierre.valor)}`, 14, y + 8);
+  doc.text(`Valor a cancelar: ${pesosCol(cierre.valor) || '(pendiente)'}`, 14, y + 8);
+  const { fallas, y: yFin } = cierre.imgs.length
+    ? await agregarImagenesEvalPDF(doc, y + 20, filas, cierre.imgs)
+    : { fallas: 0, y: y + 20 };
+  agregarFirmaEvalPDF(doc, yFin + 4, conjunto, c && c.del !== '—' ? c.del : '', periodo);
 
   const paginas = doc.internal.getNumberOfPages();
   for (let i = 1; i <= paginas; i++) {
@@ -334,9 +524,9 @@ function descargarEvaluacionPDF(conjunto, mes) {
     doc.setTextColor(150, 150, 150);
     doc.text(textoPDF(`Descargada por ${usuario ? usuario.n : ''} · ${tsCol()}`), 14, doc.internal.pageSize.height - 10);
   }
-  doc.save(`Evaluacion_${carpetaFotosConjunto(conjunto).replace(/\s+/g, '_')}_${periodo.replace(' ', '_')}.pdf`);
+  doc.save(`${borrador ? 'BORRADOR_' : ''}Evaluacion_${carpetaFotosConjunto(conjunto).replace(/\s+/g, '_')}_${periodo.replace(' ', '_')}.pdf`);
   renderEvaluacion();
-  toast('📥 Evaluación descargada');
+  toast(fallas ? `⚠️ PDF descargado, pero ${fallas} imagen(es) no se pudieron incluir` : (borrador ? '👁️ Borrador descargado' : '📥 Evaluación descargada'), fallas ? 7000 : 3000);
 }
 
 function renderEvaluacion() {
@@ -361,6 +551,7 @@ function renderEvaluacion() {
       ? renderDetalleEval(conjuntoDetalle, mes)
       : '<div class="card" style="text-align:center;padding:24px;color:var(--txs);font-size:12px">📌 Selecciona un conjunto específico arriba para ver el detalle de ítems de evaluación.</div>'}
   `;
+  pintarImagenesEval();
 }
 
 function renderFilaEval(c, mes) {
@@ -418,7 +609,7 @@ function renderDetalleEval(conjuntoNombre, mes) {
         <strong style="font-size:12px;color:var(--rj)">${res.ganadoTotal}/${res.pesoTotal} pts = ${res.nota}%</strong>
       </div>
       ${renderCierreEval(conjuntoNombre, mes)}
-      <div style="font-size:8px;color:var(--txs);margin-top:6px">${reglasNuevasActivas(mes) ? 'Puntajes, observaciones y valor se guardan solos.' : 'Los puntajes manuales se guardan solos al salir del campo.'}</div>
+      <div style="font-size:8px;color:var(--txs);margin-top:6px">${formatoEvalNuevo(conjuntoNombre, mes) ? 'Puntajes, observaciones, imágenes y valor se guardan solos.' : 'Los puntajes manuales se guardan solos al salir del campo.'}</div>
     </div>
   `;
 }
