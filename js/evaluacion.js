@@ -156,12 +156,15 @@ function calcularGestionEventuales(conjuntoNombre, mes) {
   return { peso: PESO_GESTION_EVENTUALES, ganado: nivel.pts, pct, puntos: Math.round(puntos * 10) / 10, poolSize: pool.length };
 }
 
-// "Asistencia y puntualidad" — score manual 0-100 convertido proporcionalmente a 0-peso pts
+// "Asistencia y puntualidad" — score manual 0-100 convertido proporcionalmente a 0-peso pts.
+// Desde diciembre 2026 con un decimal (80% de 2 = 1.6). Antes se redondeaba a punto entero
+// (75 o más daba 2); los meses anteriores conservan ese cálculo para no mover notas ya cerradas.
 function calcularAsistencia(conjuntoNombre, mes) {
   const manualData = ensureEvalManual(conjuntoNombre, mes);
   const score = parseFloat(manualData.asistencia);
   const scoreValido = isNaN(score) ? null : Math.min(Math.max(score, 0), 100);
-  const ganado = scoreValido === null ? 0 : Math.round((scoreValido / 100) * PESO_ASISTENCIA);
+  const decimales = (mes === 'Diciembre' || reglasNuevasActivas(mes)) ? 10 : 1;
+  const ganado = scoreValido === null ? 0 : Math.round((scoreValido / 100) * PESO_ASISTENCIA * decimales) / decimales;
   return { peso: PESO_ASISTENCIA, ganado, score: scoreValido };
 }
 
@@ -590,6 +593,7 @@ function renderDetalleEval(conjuntoNombre, mes) {
       <td style="text-align:center"><span style="font-size:9px;color:var(--nr)">manual</span></td>
       <td style="text-align:center">
         <input class="form-input" style="width:60px;padding:3px 5px;font-size:10px;text-align:center" id="eval-asistencia-score" data-foco="asistencia" value="${res.asistencia.score ?? ''}" placeholder="0-100" onblur="guardarAsistenciaEval('${conjuntoNombre}','${mes}',this.value)">
+        <div style="font-weight:700;margin-top:3px">${res.asistencia.ganado}/${PESO_ASISTENCIA}</div>
       </td>
     </tr>`;
 
